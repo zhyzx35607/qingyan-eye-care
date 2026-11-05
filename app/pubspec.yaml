@@ -1,0 +1,30 @@
+name: qingyan_app
+description: 清眼 智慧眼科辅助诊疗与健康记录应用
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: ^3.12.1
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  dio: ^5.11.1
+  provider: ^6.1.1
+  shared_preferences: ^2.5.5
+  web_socket_channel: ^3.0.3
+  flutter_markdown: ^0.7.1
+  image_picker: ^1.2.3
+  share_plus: ^12.0.0
+  flutter_sound: ^9.28.0
+  permission_handler: ^11.0.0
+  web: ^1.1.1
+dev_dependencies:
+  image_picker_platform_interface: ^2.11.2
+  integration_test:
+    sdk: flutter
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
