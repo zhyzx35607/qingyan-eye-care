@@ -1,5 +1,18 @@
 # 测试与构建
 
+2026-11-27，公开版本在 Windows、Flutter、Dart、Python 3.12 环境执行全量验证：
+
+| 检查 | 结果 |
+|---|---|
+| `python -m pytest -q` | **111 项通过**（含 Agent、十段式病历矛盾质控、HPO 表型、BM25 循证检索、多角色语音总结与 DeepThought 测试） |
+| `flutter analyze --no-pub` | No issues found |
+| `flutter test --no-pub` | **49 项通过** |
+| `flutter build web --release --no-wasm-dry-run` | 成功生成 `app/build/web` |
+
+---
+
+### 2026-11-05 历史基线
+
 2026-11-05，公开版本在 Windows、Flutter 3.47.5、Dart 3.13.4、Python 3.12 环境执行以下检查：
 
 | 检查 | 结果 |

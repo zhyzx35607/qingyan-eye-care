@@ -114,23 +114,50 @@ SYSTEM_PROMPT = ('你是清眼系统的眼科健康资料整理助手。使用�
                  '图像仅在确实收到图像且模型具备视觉能力时才讨论可见内容。')
 
 
-async def answer_stream(settings: Settings, messages: list[dict], images: list[dict] | None = None):
+async def answer_stream(
+    settings: Settings,
+    messages: list[dict],
+    images: list[dict] | None = None,
+    thinking_enabled: bool = False,
+):
     if not settings.ai_configured:
         if settings.mode != 'demo':
             raise ProviderError('尚未配置 AI 服务，请在服务端配置后重试。')
+        try:
+            from .clinical_knowledge import extract_phenotypes
+        except ImportError:
+            from clinical_knowledge import extract_phenotypes
         text = messages[-1]['content']
         turns = sum(1 for item in messages if item['role'] == 'user')
-        answer = (f'【演示模式 · 第 {turns} 轮】\n\n已记录：{text[:500]}\n\n'
-                  '为了完整整理问诊资料，请补充以下信息：\n'
-                  '1. 不适从什么时候开始，涉及左眼、右眼还是双眼？\n'
-                  '2. 是否伴随视力变化、疼痛、分泌物或外伤？\n'
-                  '3. 是否已有眼科检查结果或既往病史？\n\n'
-                  '本地演示仅展示多轮问诊、流式回复和记录保存流程，未调用医学模型，不生成疾病结论。')
+        phenotypes = extract_phenotypes(text)
+        prefix = ''
+        if thinking_enabled:
+            pheno_desc = (
+                '、'.join(f"{p['label']}({p['hpo_id']})" for p in phenotypes[:3])
+                if phenotypes else '暂无典型标准表型词，需补充眼别与起病时间'
+            )
+            prefix = (
+                '<thinking>\n'
+                f'1. 解析主诉与对话轮次（第 {turns} 轮），识别标准眼科表型：{pheno_desc}。\n'
+                '2. 检查信息缺口：核对单/双眼别、持续时长、视力/眼压变化及既往慢病史。\n'
+                '3. 合规约束：本地演示模式仅整理问诊要点与追问方向，不下临床确诊或开具处方。\n'
+                '</thinking>\n\n'
+            )
+        pheno_line = (
+            '\n\n已匹配眼科参考表型：' + '、'.join(f"{p['label']}（{p['hpo_id']}）" for p in phenotypes[:4]) + '。'
+            if phenotypes else ''
+        )
+        reply = (f'{prefix}【演示模式 · 第 {turns} 轮】\n\n已记录：{text[:500]}{pheno_line}\n\n'
+                 '为了完整整理问诊资料，请补充以下信息：\n'
+                 '1. 不适从什么时候开始，涉及左眼、右眼还是双眼？\n'
+                 '2. 是否伴随视力变化、疼痛、分泌物或外伤？\n'
+                 '3. 是否已有眼科检查结果或既往病史？\n\n'
+                 '本地演示仅展示多轮问诊、流式回复和记录保存流程，未调用医学模型，不生成疾病结论。')
         if images:
-            answer += f'\n\n已关联 {len(images)} 张图像；演示模式不会将图像识别为实际疾病。'
-        for index in range(0, len(answer), 14):
+            reply += f'\n\n已关联 {len(images)} 张图像；演示模式不会将图像识别为实际疾病。'
+        for index in range(0, len(reply), 14):
             await asyncio.sleep(0.012)
-            yield answer[index:index + 14]
+            yield reply[index:index + 14]
         return
     payload_messages = [{'role': 'system', 'content': SYSTEM_PROMPT}] + messages[-40:]
     if images:
@@ -139,6 +166,7 @@ async def answer_stream(settings: Settings, messages: list[dict], images: list[d
             for image in images]}
     finished = False
     emitted = False
+    thinking_open = False
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=10)) as client:
             async with client.stream('POST', settings.ai_base_url + '/chat/completions',
@@ -160,12 +188,26 @@ async def answer_stream(settings: Settings, messages: list[dict], images: list[d
                         for choice in event.get('choices', []):
                             if choice.get('finish_reason'):
                                 finished = True
-                            part = choice.get('delta', {}).get('content')
+                            delta = choice.get('delta', {})
+                            reasoning_part = delta.get('reasoning_content')
+                            if thinking_enabled and isinstance(reasoning_part, str) and reasoning_part:
+                                if not thinking_open:
+                                    thinking_open = True
+                                    emitted = True
+                                    yield '<thinking>\n'
+                                emitted = True
+                                yield reasoning_part
+                            part = delta.get('content')
                             if isinstance(part, str) and part:
+                                if thinking_open:
+                                    thinking_open = False
+                                    yield '\n</thinking>\n\n'
                                 emitted = True
                                 yield part
                     except (ValueError, TypeError, AttributeError) as exc:
                         raise ProviderError('AI 服务流式响应格式不兼容。') from exc
+        if thinking_open:
+            yield '\n</thinking>\n\n'
         if not emitted or not finished:
             raise ProviderError('AI 回复未完整返回，请重试。')
     except httpx.HTTPError as exc:

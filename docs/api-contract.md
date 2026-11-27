@@ -19,7 +19,7 @@ API 前缀 `/api`，HTTP 使用 `Authorization: Bearer <token>`。时间为 ISO8
 - GET `/conversations` → `[{id,title,created_at}]`；POST 同地址 `{title?}` 创建。
 - GET `/conversations/{id}` → `{id,title,messages:[{role,content,created_at}]}`。
 - DELETE `/conversations/{id}`。
-- WS `/ws/chat?token=...&conversation_id=...`；发送 `{text,image_ids:[]}`；返回 `{type:"delta",text}`、`{type:"done",mode}` 或 `{type:"error",message}`。服务持久化两端消息，接收多轮消息；断连不写入伪完成回复。
+- WS `/ws/chat?token=...&conversation_id=...`；发送 `{text,image_ids:[],thinking_enabled?:bool,guided_followups?:bool}`；开启深度思考时流式返回 `<thinking>...</thinking>` + 正文 delta，结束帧返回 `{type:"done",mode,follow_up_suggestions?:string[],phenotypes?:[{hpo_id,label,matched_term,category}]}` 或 `{type:"error",message}`。服务持久化两端消息，接收多轮消息；断连不写入伪完成回复。
 
 ## 图像与诊疗
 - POST `/uploads` multipart `file`、`modality` (`fundus`|`oct`) → `{id,name,modality,width,height}`；检查类型、大小、图片可解码。
@@ -45,9 +45,16 @@ API 前缀 `/api`，HTTP 使用 `Authorization: Bearer <token>`。时间为 ISO8
 - POST `/risk` `{report_id?}` → `{id,mode,created_at,summary,items:[{name,level,description}]}`；GET `/risk` 历史。
 - POST `/treatments` `{question}` → `{id,question,answer,mode,created_at}`；GET `/treatments` 历史。
 
-## 语音
+## 语音与多角色问诊总结
 - WS `/ws/voice?token=...`：兼容 Qwen Realtime 的 input_audio_buffer.append、response.cancel、session.update 以及音频/转写输出事件。服务端代理已配置的 QWEN_REALTIME_URL 与 AI_API_KEY，客户端不保存服务密钥。没有配置则发送 `{type:"error",error:{message:"请配置实时语音服务"}}` 并关闭。提供独立演示文字交互不伪装成真实语音识别。
 - POST `/speech/transcribe` multipart file → `{text}`，转发配置的 SPEECH_API_URL；未配置返回 503。
+- POST `/consultations/summarize` `{title?,patient:{patient_name,age_text,sex,chief_complaint},segments:[{speaker,role?,text,begin_ms,end_ms}],transcript_text?}` → 生成并保存多角色（医生/患者/家属第三角色）问诊总结，含 `role_summary`（含 `has_third_party`/`dissent_count`）、`keywords`、`phenotypes`、`discussion`、`conclusions`、`to_do_items` 与 `suggested_draft`（可直接转入十段式草稿或 Agent）。
+- GET `/consultations`、GET `/consultations/{id}`、DELETE `/consultations/{id}`：按账户隔离读取与删除语音总结记录。
+
+## 表型提取、循证检索与受控 Agent
+- POST `/phenotypes/extract` `{text}` → `{phenotypes:[{hpo_id,label,english_name,category,matched_term,check_points}],keywords}`。
+- POST `/references/search` `{query,limit?}` → `{query,phenotypes,items:[{id,title,study_type,evidence_grade,year,journal,source,score,detail,url?}],summary}`（基于本地精选指南库的 BM25 + 关键词融合检索，不编造 DOI）。
+- `/api/agent/runs` 系列接口支持创建、推进（6 个受控工具：`check_record`、`extract_phenotypes`、`analyze_images`、`search_reference`、`compose_record`、`quality_check`）、补充输入、编辑十段式草稿、取消、重试及人工确认归档（`confirm` 校验 `draft_hash` 与 `confirmed_conflicts`）。
 
 ## 前端共享约定
 `lib/core/api.dart`: `Api extends ChangeNotifier`，字段 `String baseUrl, String? token, Map<String,dynamic>? user, Map<String,dynamic> health`；方法 `Future<void> initialize()`, `get(String path)`, `post(String path,[Map<String,dynamic>? data])`, `patch(String path,Map<String,dynamic> data)`, `delete(String path)`, `upload(XFile file,String modality)`, `exportReport(String id,String format)`, `Uri wsUri(String path,[Map<String,String>? query])`, `refreshHealth()`, `login(username,password)`, `register(Map data)`, `loginSms(phone,code)`, `logout()`, `configure(String url)`；get/post/patch/delete 返回 dynamic，错误抛 ApiException(message)。path 不带 /api 前缀，如 `/reports`。

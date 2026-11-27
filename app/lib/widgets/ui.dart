@@ -88,7 +88,11 @@ class ModeBadge extends StatelessWidget {
       borderRadius: BorderRadius.circular(8),
     ),
     child: Text(
-      mode == 'live' ? 'AI 服务结果' : '演示数据',
+      mode == 'live'
+          ? 'AI 服务结果'
+          : mode == 'mixed'
+          ? '混合来源'
+          : '演示数据',
       style: TextStyle(
         fontSize: 11,
         fontWeight: FontWeight.w600,

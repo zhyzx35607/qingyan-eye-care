@@ -1,4 +1,4 @@
-"""清眼应用后端。启动：python -m uvicorn main:app --port 8765"""
+"""清眼独立后端服务。启动：python -m uvicorn main:app --port 8765"""
 from __future__ import annotations
 
 import asyncio
@@ -29,11 +29,27 @@ from websockets.asyncio.client import connect
 try:
     from .records import DraftInput, DraftUpdate, DraftStore, public_image, review_record, review_markdown
     from .model_config import ModelConfig, ModelConfigStore
+    from .agent import install_agent
+    from .clinical_knowledge import (
+        extract_medical_keywords,
+        extract_phenotypes,
+        generate_follow_up_suggestions,
+        search_curated_references,
+    )
+    from .consultations import install_consultations
     from .database import Database, digest, hash_password, new_id, now, verify_password
     from .services import ProviderError, Settings, SYSTEM_PROMPT, analyze_images, analyze_risk, answer, answer_stream, send_sms
 except ImportError:
     from records import DraftInput, DraftUpdate, DraftStore, public_image, review_record, review_markdown
     from model_config import ModelConfig, ModelConfigStore
+    from agent import install_agent
+    from clinical_knowledge import (
+        extract_medical_keywords,
+        extract_phenotypes,
+        generate_follow_up_suggestions,
+        search_curated_references,
+    )
+    from consultations import install_consultations
     from database import Database, digest, hash_password, new_id, now, verify_password
     from services import ProviderError, Settings, SYSTEM_PROMPT, analyze_images, analyze_risk, answer, answer_stream, send_sms
 
@@ -129,6 +145,31 @@ class TreatmentCreate(BaseModel):
         return value.strip()
 
 
+class PhenotypeExtractRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    text: str = Field(min_length=1, max_length=5000)
+
+    @field_validator('text')
+    @classmethod
+    def nonblank(cls, value):
+        if not value.strip():
+            raise ValueError('请输入待提取文本')
+        return value.strip()
+
+
+class ReferenceSearchRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    query: str = Field(min_length=1, max_length=500)
+    limit: int = Field(default=4, ge=1, le=8)
+
+    @field_validator('query')
+    @classmethod
+    def nonblank(cls, value):
+        if not value.strip():
+            raise ValueError('请输入检索关键词')
+        return value.strip()
+
+
 def public_user(row):
     return {key: row[key] for key in ['id', 'username', 'name', 'phone', 'role']}
 
@@ -142,7 +183,7 @@ def create_app(settings: Settings | None = None):
     upload_dir.mkdir(parents=True, exist_ok=True)
     if settings.mode == 'demo':
         db.seed()
-    app = FastAPI(title='清眼智慧眼科辅助诊疗系统', version='1.0.0', description='健康记录 REST 与 WebSocket 接口。演示结果明确标记。')
+    app = FastAPI(title='清眼智慧眼科辅助诊疗系统', version='1.1.0', description='独立 REST 与 WebSocket 接口。演示结果明确标记。')
     app.state.db = db
     app.state.settings = settings
     models = ModelConfigStore(db, settings)
@@ -204,6 +245,20 @@ def create_app(settings: Settings | None = None):
         return {'token': db.create_session(row['id'], settings.session_hours), 'user': public_user(row)}
 
     drafts = DraftStore(db, owned, image_records)
+    install_agent(app, db, drafts, models, image_records, settings, user)
+    install_consultations(app, db, models, user)
+
+    @app.post('/api/phenotypes/extract')
+    def extract_ophthalmic_phenotypes(body: PhenotypeExtractRequest, _account=Depends(user)):
+        return {
+            'phenotypes': extract_phenotypes(body.text),
+            'keywords': extract_medical_keywords(body.text),
+        }
+
+    @app.post('/api/references/search')
+    def search_ophthalmic_references(body: ReferenceSearchRequest, _account=Depends(user)):
+        knowledge_path = Path(__file__).with_name('agent_knowledge.json')
+        return search_curated_references(knowledge_path, body.query, limit=body.limit)
 
     @app.post('/api/drafts', status_code=201)
     def create_draft(body: DraftInput, account=Depends(user)):
@@ -410,6 +465,8 @@ def create_app(settings: Settings | None = None):
                     raise HTTPException(422, '消息必须为有效 JSON 对象。')
                 text = event.get('text', '')
                 ids = event.get('image_ids', [])
+                thinking_enabled = bool(event.get('thinking_enabled', False))
+                guided_followups = bool(event.get('guided_followups', False)) or ('thinking_enabled' in event)
                 if not isinstance(text, str) or not 1 <= len(text.strip()) <= 5000 or not isinstance(ids, list) or any(not isinstance(item, str) for item in ids):
                     raise HTTPException(422, '请输入 1 至 5000 字的内容，并使用有效的图像列表。')
                 image_rows = image_records(ids, account['id'])
@@ -421,7 +478,8 @@ def create_app(settings: Settings | None = None):
                     current = {'role': 'user', 'content': text.strip()}
                     parts = []
                     active_settings = models.effective(account['id'])
-                    async for part in answer_stream(active_settings, history + [current], image_rows):
+                    stream_kwargs = {'thinking_enabled': thinking_enabled} if thinking_enabled else {}
+                    async for part in answer_stream(active_settings, history + [current], image_rows, **stream_kwargs):
                         # Expiry, logout and deletion must stop delivery during the stream.
                         authenticate(token)
                         owned('conversations', conversation_id, account['id'])
@@ -432,12 +490,21 @@ def create_app(settings: Settings | None = None):
                     if disconnected.is_set():
                         return
                     response_mode = 'live' if active_settings.ai_configured else 'demo'
+                    full_reply = ''.join(parts)
                     with db.connection() as conn:
                         conn.execute('INSERT INTO messages(conversation_id,role,content,image_ids,created_at,mode) VALUES (?,?,?,?,?,?)', (conversation_id, 'user', text.strip(), json.dumps(ids), now(), response_mode))
-                        conn.execute('INSERT INTO messages(conversation_id,role,content,created_at,mode) VALUES (?,?,?,?,?)', (conversation_id, 'assistant', ''.join(parts), now(), response_mode))
+                        conn.execute('INSERT INTO messages(conversation_id,role,content,created_at,mode) VALUES (?,?,?,?,?)', (conversation_id, 'assistant', full_reply, now(), response_mode))
                         if not history:
                             conn.execute('UPDATE conversations SET title=? WHERE id=?', (text.strip()[:35], conversation_id))
-                    await ws.send_json({'type': 'done', 'mode': response_mode})
+                    done_payload: dict = {'type': 'done', 'mode': response_mode}
+                    if guided_followups:
+                        done_payload['follow_up_suggestions'] = generate_follow_up_suggestions(
+                            text.strip(),
+                            full_reply,
+                            bool(ids),
+                        )
+                        done_payload['phenotypes'] = extract_phenotypes(text.strip())
+                    await ws.send_json(done_payload)
             except (HTTPException, ProviderError) as exc:
                 await ws.send_json({'type': 'error', 'message': exc.detail if isinstance(exc, HTTPException) else str(exc)})
             except sqlite3.IntegrityError:

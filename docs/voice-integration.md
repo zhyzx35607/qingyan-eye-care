@@ -10,7 +10,7 @@
 
 ## 实时协议
 
-- 使用 `Api.wsUri('/ws/voice')` 构建地址，避免硬编码服务域名或供应商密钥。
+- 使用 `Api.wsUri('/ws/voice')` 构建地址，避免内置公司域名或供应商密钥。
 - 发送 `session.update` 设置 PCM16 输入输出、服务端 VAD 和转写；等待 `session.updated` 后启动音频。
 - 麦克风输出 16 kHz PCM16，通过 `input_audio_buffer.append` 的 Base64 `audio` 发送。
 - 接收 `response.audio.delta` 的 24 kHz PCM16，分块加入有界播放队列，并等待播放器反压。

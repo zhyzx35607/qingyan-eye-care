@@ -22,10 +22,12 @@ powershell -ExecutionPolicy Bypass -File scripts/start.ps1
 ## 功能
 
 - 账户注册、密码与验证码登录、登录状态保存、角色入口和账户数据隔离。
-- 流式多轮问诊、历史会话、图像附件及录音转写入口。
+- 智能问诊与深度思考（DeepThought）：流式多轮问诊、`<thinking>` / `<think>` 流式解析折叠与耗时展示、动态引导式追问 Chips（点击锁定合并发送）、HPO 眼科表型标签与图像附件。
+- 受控 Agent 资料助手：可见任务计划、6 种受控工具（含 HPO 表型提取、BM25 循证文献检索）、十段式眼科专科病历草稿（兼容旧六段）、前后矛盾质控提示、医生逐条人工确认后归档。
+- 多角色问诊语音总结：支持医生 / 患者 / 家属第三角色补充与异议识别、医学关键词高亮、讨论要点/初步结论/待办事项生成，并支持一键转入十段式病历草稿或受控 Agent 助手。
 - 患者资料、眼底/OCT 图像上传、分析结果展示、补充问诊和报告生成。
 - 部分资料草稿保存、附件与进度恢复、版本冲突保护，以及患者档案搜索和继续编辑。
-- 资料完整性检查、缺项定位和来源说明；报告保存生成时的检查快照。
+- 资料完整性检查、缺项定位、临床矛盾提示和来源说明；报告保存生成时的检查快照。
 - 图像格式与尺寸校验、分类结果和可选 PNG 病灶掩膜预览。
 - 报告搜索、详情、删除、Markdown 导出和可打印 HTML 导出。
 - 风险结果与健康资料查询历史。
@@ -87,7 +89,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 powershell -ExecutionPolicy Bypass -File scripts/verify-android.ps1 -NativeShare
 ```
 
-2026 年 11 月 5 日，公开版本在 Windows 上通过了 **75 项后端测试、32 项 Flutter 测试**，Flutter 静态分析无问题，Web 发布构建成功。共用核心的先前版本已在 Android 模拟器上完成草稿恢复、上传、报告和系统分享面板流程；公开版本的 APK 尚未单独完成设备复测。测试使用虚构账户、合成图像及协议夹具，请在自己的环境中重新运行上述命令。设备测试的文字输入与选图由测试驱动提供，不覆盖真实相册、输入法或语音服务体验。详情见 [测试说明](docs/testing.md)。
+2026 年 11 月 27 日，公开版本在 Windows 上通过了 **111 项后端 pytest 测试、49 项 Flutter 测试**，`flutter analyze --no-pub` 零问题，Web 发布构建成功。数据库共 15 张表（含 `agent_runs`、`agent_events` 与 `consultations`）。测试使用虚构账户、合成图像及协议夹具，请在自己的环境中重新运行上述命令。详情见 [测试说明](docs/testing.md)。
 
 Android 集成测试会构建测试入口 APK。测试结束后，重新运行 `flutter build apk --debug` 并安装普通入口版本。应用依赖锁定在 `app/pubspec.lock`，Python 版本锁定在 `server/requirements-lock.txt`。Windows 跨盘构建已禁用 Kotlin 增量缓存，避免 Pub 缓存与工程路径根不同导致编译失败。
 

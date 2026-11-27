@@ -6,8 +6,10 @@ import 'diagnosis_page.dart';
 import 'reports_page.dart';
 import 'resources_page.dart';
 import 'voice_page.dart';
+import 'voice_summary_page.dart';
 import 'model_settings_page.dart';
 import 'records_page.dart';
+import 'agent_page.dart';
 
 class AppShell extends StatefulWidget {
   final Api api;
@@ -164,7 +166,7 @@ class _AppShellState extends State<AppShell> {
                       child: const Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.school_outlined, color: Color(0xFF648B77)),
+                          Icon(Icons.visibility_outlined, color: Color(0xFF648B77)),
                           SizedBox(height: 8),
                           Text(
                             '清眼 · 开源版',
@@ -537,6 +539,28 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           const SizedBox(height: 22),
+          Card(
+            child: ListTile(
+              key: const ValueKey('open-agent-assistant'),
+              contentPadding: const EdgeInsets.all(20),
+              leading: const Icon(
+                Icons.account_tree_outlined,
+                color: Color(0xFF127B70),
+                size: 30,
+              ),
+              title: const Text(
+                'Agent 资料助手',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text('检查缺项、调用资料工具、生成病历草稿；每一步可回看，由你确认归档。'),
+              trailing: const Icon(Icons.arrow_forward),
+              onTap: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => AgentPage(api: widget.api)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
           if (_error != null)
             Card(
               child: ListTile(
@@ -621,6 +645,19 @@ class _HomePageState extends State<HomePage> {
                     context,
                     MaterialPageRoute(
                       builder: (_) => VoicePage(api: widget.api),
+                    ),
+                  ),
+                  c.maxWidth,
+                ),
+                _service(
+                  '语音总结',
+                  '多角色转写与一键转病历',
+                  Icons.summarize_outlined,
+                  const Color(0xFFE7F2EE),
+                  () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => VoiceSummaryPage(api: widget.api),
                     ),
                   ),
                   c.maxWidth,
@@ -718,7 +755,7 @@ class _HomePageState extends State<HomePage> {
               SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '系统用于健康记录与辅助信息展示。演示数据有明确标识，分析建议需由专业人员结合实际检查确认。',
+                  '本系统用于眼科健康咨询与辅助资料整理展示。演示数据有明确标识，分析建议需由专业人员结合实际检查确认。',
                   style: TextStyle(color: Color(0xFF879C91), fontSize: 11),
                 ),
               ),

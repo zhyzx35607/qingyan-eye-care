@@ -6,6 +6,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../core/api.dart';
+import '../widgets/deep_thought_card.dart';
 import '../widgets/ui.dart';
 import 'voice_page.dart';
 import 'voice_input.dart';
@@ -29,11 +30,15 @@ class _ChatPageState extends State<ChatPage> {
   final _scroll = ScrollController();
   final List<Map<String, dynamic>> _messages = [];
   final List<Map<String, dynamic>> _attachments = [];
+  final List<String> _lockedFollowups = [];
+  List<String> _followUpSuggestions = [];
+  List<Map<String, dynamic>> _phenotypes = [];
   List<dynamic> _history = [];
   String? _conversationId;
   String? _error;
   bool _sending = false;
   bool _uploading = false;
+  bool _thinkingEnabled = true;
   WebSocketChannel? _socket;
   StreamSubscription<dynamic>? _subscription;
   Timer? _timeout;
@@ -73,6 +78,9 @@ class _ChatPageState extends State<ChatPage> {
       _conversationId = null;
       _messages.clear();
       _attachments.clear();
+      _lockedFollowups.clear();
+      _followUpSuggestions = [];
+      _phenotypes = [];
       _error = null;
     });
   }
@@ -179,11 +187,17 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _send([String? prompt]) async {
-    final text = (prompt ?? _input.text).trim();
+    final raw = (prompt ?? _input.text).trim();
+    final combined = [
+      ..._lockedFollowups,
+      if (raw.isNotEmpty) raw,
+    ].join('\n');
+    final text = combined.trim();
     if (_sending || _uploading || text.isEmpty) return;
     setState(() {
       _sending = true;
       _error = null;
+      _followUpSuggestions = [];
     });
     try {
       if (_conversationId == null) {
@@ -194,15 +208,22 @@ class _ChatPageState extends State<ChatPage> {
       }
       if (!mounted) return;
       final ids = _attachments.map((a) => '${a['id']}').toList();
+      final requestedThinking = _thinkingEnabled;
       setState(() {
         _messages.add({
           'role': 'user',
           'content': text,
           'image_count': ids.length,
         });
-        _messages.add({'role': 'assistant', 'content': '', 'completed': false});
+        _messages.add({
+          'role': 'assistant',
+          'content': '',
+          'completed': false,
+          'deep_thinking': requestedThinking,
+        });
         _input.clear();
         _attachments.clear();
+        _lockedFollowups.clear();
       });
       _scrollDown();
       final channel = WebSocketChannel.connect(
@@ -236,6 +257,21 @@ class _ChatPageState extends State<ChatPage> {
                   if (_messages.length > 1) {
                     _messages[_messages.length - 2]['completed'] = true;
                   }
+                  final rawFollowups = event['follow_up_suggestions'];
+                  _followUpSuggestions = rawFollowups is List
+                      ? rawFollowups
+                            .map((e) => '$e'.trim())
+                            .where((e) => e.isNotEmpty)
+                            .take(3)
+                            .toList()
+                      : [];
+                  final rawPhenotypes = event['phenotypes'];
+                  _phenotypes = rawPhenotypes is List
+                      ? rawPhenotypes
+                            .whereType<Map>()
+                            .map((e) => Map<String, dynamic>.from(e))
+                            .toList()
+                      : [];
                 });
                 widget.onTranscriptChanged?.call(
                   _messages
@@ -262,7 +298,14 @@ class _ChatPageState extends State<ChatPage> {
         },
       );
       _armTimeout();
-      channel.sink.add(jsonEncode({'text': text, 'image_ids': ids}));
+      channel.sink.add(
+        jsonEncode({
+          'text': text,
+          'image_ids': ids,
+          'thinking_enabled': _thinkingEnabled,
+          'guided_followups': true,
+        }),
+      );
     } catch (e) {
       _fail('$e');
     }
@@ -412,6 +455,76 @@ class _ChatPageState extends State<ChatPage> {
               padding: const EdgeInsets.only(top: 10),
               child: InlineNotice(text: _error!, error: true),
             ),
+          if (_phenotypes.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: _phenotypes
+                      .map(
+                        (p) => Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(
+                            '${p['label']} (${p['hpo_id']})',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+            ),
+          if (_followUpSuggestions.isNotEmpty && !_sending)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '引导式追问建议（点击锁定补充或直接发送）',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: QingColors.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: _followUpSuggestions
+                          .map(
+                            (q) => ActionChip(
+                              key: ValueKey('followup-chip-$q'),
+                              avatar: const Icon(
+                                Icons.add_circle_outline,
+                                size: 15,
+                                color: QingColors.teal,
+                              ),
+                              label: Text(
+                                q,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  if (!_lockedFollowups.contains(q)) {
+                                    _lockedFollowups.add(q);
+                                  }
+                                });
+                              },
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           const SizedBox(height: 12),
           _composer(),
           const SizedBox(height: 9),
@@ -537,6 +650,11 @@ class _ChatPageState extends State<ChatPage> {
               const BusyLabel('正在整理回答…')
             else if (content.isEmpty)
               const Text('本次回复未完成。', style: TextStyle(color: QingColors.muted))
+            else if (!isUser)
+              DeepThoughtMessage(
+                content: content,
+                deepThinking: message['deep_thinking'] == true,
+              )
             else
               MarkdownBody(
                 data: content,
@@ -575,6 +693,26 @@ class _ChatPageState extends State<ChatPage> {
     padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
     child: Column(
       children: [
+        if (_lockedFollowups.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _lockedFollowups
+                    .map(
+                      (q) => InputChip(
+                        label: Text(q, style: const TextStyle(fontSize: 11)),
+                        onDeleted: () =>
+                            setState(() => _lockedFollowups.remove(q)),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+          ),
         if (_attachments.isNotEmpty)
           SizedBox(
             height: 70,
@@ -631,7 +769,10 @@ class _ChatPageState extends State<ChatPage> {
             filled: false,
           ),
         ),
-        Row(
+        Wrap(
+          spacing: 4,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             IconButton(
               tooltip: '上传图像',
@@ -685,7 +826,21 @@ class _ChatPageState extends State<ChatPage> {
                 icon: const Icon(Icons.graphic_eq, size: 20),
                 label: const Text('语音对话'),
               ),
-            const Spacer(),
+            FilterChip(
+              key: const ValueKey('thinking-toggle-chip'),
+              selected: _thinkingEnabled,
+              showCheckmark: false,
+              visualDensity: VisualDensity.compact,
+              avatar: Icon(
+                Icons.psychology_outlined,
+                size: 16,
+                color: _thinkingEnabled ? QingColors.teal : QingColors.muted,
+              ),
+              label: const Text('深度思考', style: TextStyle(fontSize: 12)),
+              onSelected: _sending
+                  ? null
+                  : (v) => setState(() => _thinkingEnabled = v),
+            ),
             if (_sending)
               TextButton.icon(
                 onPressed: () => _fail('已停止生成。完整回复不会保存到历史中。'),

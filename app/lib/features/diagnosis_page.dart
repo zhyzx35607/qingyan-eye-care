@@ -705,7 +705,7 @@ class _DiagnosisPageState extends State<DiagnosisPage> {
           ),
           const SizedBox(height: 7),
           const Text(
-            '标有 * 的信息为必填项。请使用演示资料体验完整流程。',
+            '标有 * 的信息为必填项。请使用演示资料完成功能测试。',
             style: TextStyle(
               fontSize: 12,
               color: QingColors.muted,

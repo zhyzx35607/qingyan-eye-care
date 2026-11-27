@@ -10,7 +10,7 @@ foreach($serviceName in @('server','web')){
     # A Windows virtualenv launcher starts a child interpreter; stop only its verified children.
     $children=Get-CimInstance Win32_Process -Filter "ParentProcessId=$servicePid" -ErrorAction SilentlyContinue
     foreach($child in $children){
-      if($child.Name -eq 'python.exe' -and $child.CommandLine -match '(uvicorn main:app|http.server 5180)'){
+      if($child.Name -eq 'python.exe' -and $child.CommandLine -match '(uvicorn main:app|http.server \d+)'){
         Stop-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
       }
     }

@@ -1,28 +1,19 @@
 # 清眼后端运行与服务接入
 
-FastAPI 后端提供账户鉴权、SQLite 持久化、图片附件、病例、可恢复草稿、报告与历史记录。默认演示模式不依赖外部模型，AI 内容明确标记为演示。配置自己的服务后，通过下列适配器接入；服务失败时返回错误，不以演示内容替代真实响应。
+本后端为清眼独立实现，不需要外部专有账户或云端数据库。默认演示模式具备真实的账号鉴权、SQLite 持久化、图片附件、病例、十段式草稿、多角色问诊总结与历史记录；AI 内容明确标记为演示。真实服务配置后通过下列适配器接入，服务失败时返回错误，不以演示内容冒充真实响应。
 
 ## 启动与测试
 
-在项目根目录使用 Python 3.11+ 创建虚拟环境并安装锁定依赖：
+在项目根目录创建 Python 3.11 以上虚拟环境，安装 `server/requirements.txt`。启动命令：
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r server/requirements-lock.txt
 .\.venv\Scripts\python.exe -m uvicorn server.main:app --host 127.0.0.1 --port 8765
-```
-
-保持服务运行，在另一个终端执行测试：
-
-```powershell
 .\.venv\Scripts\python.exe -m pytest server/tests -q
 ```
 
 浏览器访问 `/docs` 可交互查看 OpenAPI，`/api/health` 返回服务配置状态。Android 模拟器使用 `http://10.0.2.2:8765`。真机需使用局域网 IP 并显式绑定 `--host 0.0.0.0`；允许的浏览器来源用 `CORS_ORIGINS` 逗号分隔配置。
 
-如需外部服务，在项目根目录执行 `Copy-Item server/.env.example server/.env`，然后编辑 `server/.env` 填入自己的地址和密钥。该文件不提交到 Git。配置中的相对路径以 server 目录为基准，默认数据库为 `data/qingyan.sqlite3`，附件为 `data/uploads/`。
-
-[schema.sql](schema.sql) 与 `database.py` 中的 SCHEMA 对应，包含 users、sessions、sms_codes、conversations、messages、uploads、cases、drafts、reports、risk、treatments、model_configs 共十二张表。HTTP 字段和草稿版本约定见 [接口文档](../docs/api-contract.md)。
+复制 `.env.example` 为 `.env` 后填入自己的服务地址和密钥。路径相对于 server 目录，默认数据库 `data/qingyan.sqlite3`，附件 `data/uploads/`。`schema.sql` 与 `database.py` 中 SCHEMA 对应，包含 users、sessions、sms_codes、conversations、messages、uploads、cases、reports、risk、treatments、model_configs 共十一张表。
 
 ## 模式与账号
 
@@ -34,7 +25,7 @@ python -m venv .venv
 
 ## AI 文本服务
 
-应用个人设置中的“模型服务接入”支持按账户保存草稿、测试连接和选择 server/demo/custom 来源；操作与配置 API 见 [模型接入说明](../docs/model-integration.md)。只有当前账户的问诊、报告文字和治疗查询读取该覆盖配置，其他服务沿用环境变量。账户密钥保存在后端数据库，不在配置响应中返回，当前没有额外磁盘加密。
+应用个人设置中的“模型服务接入”支持按账户保存草稿、测试连接和选择 server/demo/custom 来源；操作与配置 API 见 `../docs/model-integration.md`。只有当前账户的问诊、报告文字和治疗查询读取该覆盖配置，其他服务沿用环境变量。账户密钥保存在后端数据库，不在配置响应中返回，当前没有额外磁盘加密。
 
 设置 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`，作为服务端默认值。自建无鉴权文本服务可不填密钥。适配器请求 `<AI_BASE_URL>/chat/completions`，有密钥时使用 Bearer 鉴权，SSE 携带最近 40 条会话消息。图像作为 data URL 放入当前用户消息，要求提供方模型支持视觉输入；如果模型不支持，由上游明确报错。必须收到 finish_reason 或 `[DONE]` 才将回复认定为完成。失败和不完整回复不会写入完成的会话记录。
 
@@ -52,7 +43,7 @@ python -m venv .venv
 {"quality":"图像质量说明","classification":[{"label":"模型分类名称","score":0.5}],"segmentation":{"status":"completed","description":"分割结果说明"},"summary":"模型摘要"}
 ```
 
-`segmentation` 可选返回 `mask_base64`，只接受纯 Base64 编码的 PNG 掩膜，解码后不超过 5 MB；不接受 data URI 或任意图片 URL。服务端校验上限为 3000 万像素，客户端预览上限为 1600 万像素，因此接入服务应返回不超过 1600 万像素的掩膜以保证可显示。缺失该字段时仅展示分割说明。
+`segmentation` 可选返回 `mask_base64`，只接受纯 Base64 编码的 PNG 掩膜（解码后不超过 5 MB、3000 万像素）；不接受 data URI 或任意图片 URL。服务端实际解码校验后由客户端展示。缺失该字段时仅展示分割说明。
 
 不内置医学模型权重，不训练模型，不提供未经验证的准确率声明。附件限 JPEG/PNG/WebP、10 MB、3000 万像素，每病例最多 8 张；上传时实际解码并重编码，去除 EXIF 等元数据。
 
@@ -82,4 +73,4 @@ python -m venv .venv
 
 相同病例、图像分析结果、补充信息、关注疾病及模型配置的报告重试会复用已生成报告，避免响应丢失后重复创建。修改输入后生成新的报告。个人资料 PATCH 可只传 name 或 role，不接受空对象、null 或未知字段。问诊过程中每个回复分块检查会话与令牌；客户端断连会取消生成，未完成回合不会作为完成历史保存。
 
-数据库包含用户资料、问诊信息和账户模型配置，备份时应同时备份数据库与 uploads。仓库仅提供合成演示素材，运行数据库、上传文件和配置凭据保留在本地。
+数据库包含用户资料和问诊信息，备份时应同时备份数据库与 uploads。演示数据完全为合成信息，不含公司患者数据。

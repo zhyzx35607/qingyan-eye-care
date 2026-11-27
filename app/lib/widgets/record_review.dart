@@ -11,6 +11,7 @@ class RecordReviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = _maps(review['items']);
+    final conflicts = _maps(review['conflicts']);
     final evidence = _maps(review['evidence']);
     return SectionCard(
       padding: const EdgeInsets.all(16),
@@ -28,6 +29,25 @@ class RecordReviewCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           for (final item in items) _reviewItem(item),
+          if (conflicts.isNotEmpty) ...[
+            const Divider(height: 28),
+            Text(
+              '前后一致性矛盾提示（${conflicts.length} 项）',
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF9D4934),
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final c in conflicts)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: InlineNotice(
+                  text: '${c['title'] ?? '矛盾提示'}：${c['detail'] ?? ''}',
+                  error: true,
+                ),
+              ),
+          ],
           if (evidence.isNotEmpty) ...[
             const Divider(height: 28),
             const Text('资料来源', style: TextStyle(fontWeight: FontWeight.w700)),
