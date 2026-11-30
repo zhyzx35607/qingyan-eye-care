@@ -1,0 +1,54 @@
+name: qingyan-eye-care
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: qingyan-eye-care:local
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${QINGYAN_PORT:-8765}:8765"
+    environment:
+      APP_MODE: ${APP_MODE:-demo}
+      HOST: 0.0.0.0
+      PORT: "8765"
+      DATABASE_PATH: /data/db/qingyan.sqlite3
+      UPLOAD_DIR: /data/uploads
+      STATIC_DIR: /app/web
+      SESSION_HOURS: ${SESSION_HOURS:-24}
+      DEMO_RESET_INTERVAL_SECONDS: ${DEMO_RESET_INTERVAL_SECONDS:-0}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      IMAGE_API_URL: ${IMAGE_API_URL:-}
+      IMAGE_API_KEY: ${IMAGE_API_KEY:-}
+      RISK_API_URL: ${RISK_API_URL:-}
+      RISK_API_KEY: ${RISK_API_KEY:-}
+      SPEECH_API_URL: ${SPEECH_API_URL:-}
+      SPEECH_MODEL: ${SPEECH_MODEL:-}
+      SMS_API_URL: ${SMS_API_URL:-}
+      SMS_API_KEY: ${SMS_API_KEY:-}
+      QWEN_REALTIME_URL: ${QWEN_REALTIME_URL:-}
+      QWEN_VOICE: ${QWEN_VOICE:-Cherry}
+    volumes:
+      - qingyan-db:/data/db
+      - qingyan-uploads:/data/uploads
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3)
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  qingyan-db:
+  qingyan-uploads:

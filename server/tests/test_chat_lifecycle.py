@@ -3,10 +3,20 @@ import threading
 import time
 
 import pytest
+from fastapi.testclient import TestClient
 
 from server import main
 from server.database import digest
-from server.tests.test_api import client, headers, login
+from server.main import create_app
+from server.tests.test_api import headers, login
+from server.services import Settings
+
+
+@pytest.fixture
+def client(tmp_path):
+    settings = Settings(database_path=str(tmp_path / 'chat.sqlite3'), upload_dir=str(tmp_path / 'uploads'))
+    with TestClient(create_app(settings)) as value:
+        yield value
 
 
 @pytest.mark.parametrize('mutation', ['delete', 'expire', 'logout'])

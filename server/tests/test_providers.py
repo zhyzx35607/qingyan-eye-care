@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from server import services
 from server.main import create_app
-from server.services import ProviderError, Settings, analyze_images, analyze_risk, answer, send_sms, validate_segmentation
+from server.services import ProviderError, Settings, analyze_images, analyze_risk, answer, validate_segmentation
 
 
 def mock_http(monkeypatch, handler):

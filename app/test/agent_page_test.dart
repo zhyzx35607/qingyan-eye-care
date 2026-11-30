@@ -186,9 +186,13 @@ Future<void> tapKey(WidgetTester tester, String key) async {
   await tester.pumpAndSettle();
   final box = tester.renderObject<RenderBox>(finder);
   final center = box.localToGlobal(box.size.center(Offset.zero));
-  final viewHeight = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+  final viewHeight =
+      tester.view.physicalSize.height / tester.view.devicePixelRatio;
   if (center.dy < 0 || center.dy >= viewHeight) {
-    await tester.drag(find.byType(Scrollable).first, Offset(0, viewHeight / 2 - center.dy));
+    await tester.drag(
+      find.byType(Scrollable).first,
+      Offset(0, viewHeight / 2 - center.dy),
+    );
     await tester.pumpAndSettle();
   }
   await tester.tap(finder);
@@ -260,7 +264,7 @@ void main() {
     },
   );
 
-    testWidgets(
+  testWidgets(
     'edited draft must be saved before explicit confirmation uses new hash',
     (tester) async {
       final api = AgentApi()..run = runFixture(status: 'waiting_review');
@@ -327,6 +331,162 @@ void main() {
       expect(api.draftSent?['version'], 2);
       expect(api.draftSent?['sections']['past_history'], '本地待保存的补充史');
       expect(api.confirms, 0);
+    },
+  );
+
+  testWidgets(
+    'HPO phenotype dialog shows bilingual label and source provenance',
+    (tester) async {
+      final api = AgentApi()
+        ..run = {
+          ...runFixture(status: 'waiting_review'),
+          'phenotypes': [
+            {
+              'hpo_id': 'HP:0007663',
+              'label': '视力下降',
+              'english_name': 'Decreased visual acuity',
+              'category': '视功能',
+              'matched_term': '左眼视物模糊',
+              'check_points': '核对裸眼与矫正视力。',
+              'source': 'Human Phenotype Ontology (HPO)',
+              'source_url': 'https://hpo.jax.org/data/phenotypes/HP:0007663',
+            },
+          ],
+        };
+      await open(tester, api);
+
+      await tester.tap(find.byType(ActionChip).first);
+      await tester.pumpAndSettle();
+      expect(find.text('中文名称：视力下降'), findsOneWidget);
+      expect(find.text('English: Decreased visual acuity'), findsOneWidget);
+      expect(find.text('HPO: HP:0007663'), findsOneWidget);
+      expect(find.text('专科分类：视功能'), findsOneWidget);
+      expect(find.text('原文匹配：左眼视物模糊'), findsOneWidget);
+      expect(
+        find.text('https://hpo.jax.org/data/phenotypes/HP:0007663'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('agent-phenotype-dialog')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'QC location buttons jump to and highlight each referenced section',
+    (tester) async {
+      final artifact = artifactFixture();
+      artifact['quality'] = {
+        ...agentMap(artifact['quality']),
+        'conflicts': [
+          {
+            'id': 'conflict_two_fields',
+            'severity': 'Blocker',
+            'title': '左右眼记录不一致',
+            'detail': '主诉与眼科检查记录的字段需要核对。',
+            'locations': [
+              {
+                'field_path': 'symptoms',
+                'section': 'chief_complaint',
+                'field_label': '主诉',
+              },
+              {
+                'field_path': 'examination',
+                'section': 'ophthalmic_examination',
+                'field_label': '眼科专科检查',
+              },
+            ],
+          },
+        ],
+      };
+      final api = AgentApi()
+        ..run = {...runFixture(status: 'waiting_review'), 'artifact': artifact};
+      await open(tester, api, size: const Size(390, 844));
+
+      for (final section in ['chief_complaint', 'ophthalmic_examination']) {
+        await tapKey(
+          tester,
+          'agent-conflict-locate-conflict_two_fields-$section',
+        );
+        final fieldFinder = find.byKey(ValueKey('agent-section-$section'));
+        await tester.ensureVisible(fieldFinder);
+        await tester.pumpAndSettle();
+        final field = tester.widget<TextField>(fieldFinder);
+        expect(field.decoration!.filled, isTrue);
+        expect(field.decoration!.fillColor, const Color(0xFFFFF2C9));
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'legacy QC field names still resolve to ten-section editor fields',
+    (tester) async {
+      final artifact = artifactFixture();
+      artifact['quality'] = {
+        ...agentMap(artifact['quality']),
+        'conflicts': [
+          {
+            'id': 'conflict_legacy_field',
+            'title': '眼压记录需核对',
+            'detail': '请核对原始测量记录。',
+            'fields': ['examination'],
+          },
+        ],
+      };
+      final api = AgentApi()
+        ..run = {...runFixture(status: 'waiting_review'), 'artifact': artifact};
+      await open(tester, api);
+
+      await tapKey(
+        tester,
+        'agent-conflict-locate-conflict_legacy_field-ophthalmic_examination',
+      );
+      final examination = tester.widget<TextField>(
+        find.byKey(const ValueKey('agent-section-ophthalmic_examination')),
+      );
+      expect(examination.decoration!.fillColor, const Color(0xFFFFF2C9));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'unknown QC location metadata does not create a broken jump action',
+    (tester) async {
+      final artifact = artifactFixture();
+      artifact['quality'] = {
+        ...agentMap(artifact['quality']),
+        'conflicts': [
+          {
+            'id': 'conflict_unknown_field',
+            'title': '扩展字段需要人工核对',
+            'detail': '来源提供了当前版本无法映射的字段。',
+            'section': 'future_section',
+            'field': 'future_field',
+          },
+        ],
+      };
+      final api = AgentApi()
+        ..run = {...runFixture(status: 'waiting_review'), 'artifact': artifact};
+      await open(tester, api);
+
+      expect(
+        find.byKey(
+          const ValueKey(
+            'agent-conflict-locate-conflict_unknown_field-future_section',
+          ),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('agent-conflict-conflict_unknown_field')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -434,7 +594,9 @@ void main() {
           },
       ];
       await open(tester, api, size: const Size(390, 844));
-      final followUp = find.byKey(const ValueKey('agent-section-follow_up_plan'));
+      final followUp = find.byKey(
+        const ValueKey('agent-section-follow_up_plan'),
+      );
       await tester.ensureVisible(followUp);
       await tester.pumpAndSettle();
       await tester.enterText(followUp, '人工补充后续资料准备内容');

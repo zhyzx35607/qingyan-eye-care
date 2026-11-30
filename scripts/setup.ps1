@@ -2,9 +2,11 @@ param([switch]$SkipWeb)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path $PSScriptRoot -Parent
 $pythonPath=Join-Path $projectRoot '.venv\Scripts\python.exe'
-if (!(Test-Path -LiteralPath $pythonPath)) { python -m venv (Join-Path $projectRoot '.venv'); if($LASTEXITCODE){throw 'Python 3.11+ is required.'} }
+if (!(Test-Path -LiteralPath $pythonPath)) { python -m venv (Join-Path $projectRoot '.venv'); if($LASTEXITCODE){throw 'Python 3.12+ is required.'} }
 & $pythonPath -m pip install -r (Join-Path $projectRoot 'server\requirements-lock.txt')
 if($LASTEXITCODE){throw 'Python dependencies could not be installed.'}
+& $pythonPath -m pip install ruff==0.17.6
+if($LASTEXITCODE){throw 'Ruff could not be installed.'}
 Push-Location (Join-Path $projectRoot 'app')
 try {
   flutter pub get

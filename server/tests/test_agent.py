@@ -251,12 +251,16 @@ def test_model_invalid_tools_fail_without_demo(client, monkeypatch, kind):
     headers = auth(client)
     model(client, headers)
     def handler(_request):
-        if kind == 'error': return httpx.Response(401, text='sensitive upstream error')
-        if kind == 'bad_json': return httpx.Response(200, text='not json')
-        if kind == 'bad_shape': return httpx.Response(200, json={'choices': [None]})
+        if kind == 'error':
+            return httpx.Response(401, text='sensitive upstream error')
+        if kind == 'bad_json':
+            return httpx.Response(200, text='not json')
+        if kind == 'bad_shape':
+            return httpx.Response(200, json={'choices': [None]})
         response = tool_response('arbitrary_code' if kind == 'unknown' else 'compose_record' if kind == 'premature' else 'check_record', {'url': 'https://invalid/'} if kind == 'arguments' else {})
         value = json.loads(response.content)
-        if kind == 'multiple': value['choices'][0]['message']['tool_calls'] *= 2
+        if kind == 'multiple':
+            value['choices'][0]['message']['tool_calls'] *= 2
         return httpx.Response(200, json=value)
     mock_provider(monkeypatch, handler)
     run = advance(client, headers, create(client, headers))

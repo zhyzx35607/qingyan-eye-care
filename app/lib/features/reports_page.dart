@@ -341,11 +341,18 @@ class _ReportDialogState extends State<_ReportDialog> {
               runSpacing: 8,
               children: [
                 FilledButton.icon(
+                  key: const ValueKey('report-export-html'),
                   onPressed: _exporting ? null : () => _export('html'),
                   icon: const Icon(Icons.download_outlined, size: 18),
                   label: Text(_exporting ? '准备导出…' : '导出可打印报告'),
                 ),
                 OutlinedButton(
+                  key: const ValueKey('report-export-pdf'),
+                  onPressed: _exporting ? null : () => _export('pdf'),
+                  child: const Text('导出 PDF'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('report-export-markdown'),
                   onPressed: _exporting ? null : () => _export('markdown'),
                   child: const Text('导出 Markdown'),
                 ),

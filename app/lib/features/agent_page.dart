@@ -44,12 +44,16 @@ class _AgentPageState extends State<AgentPage> {
   late final _sections = {
     for (final key in agentSectionLabels.keys) key: TextEditingController(),
   };
+  late final _sectionAnchors = {
+    for (final key in agentSectionLabels.keys) key: GlobalKey(),
+  };
   Map<String, dynamic> _record = agentRecord({});
   AgentRun? _run;
   List<AgentRun> _history = [];
   bool _historyView = false, _historyLoading = false, _busy = false;
   bool _auto = false, _conflict = false, _draftDirty = false;
   Set<String> _confirmedConflicts = {};
+  String? _focusedSection;
   String? _error, _historyError, _loadFailedId;
   int _epoch = 0;
   Timer? _poll;
@@ -889,6 +893,121 @@ class _AgentPageState extends State<AgentPage> {
       ? value
       : const JsonEncoder.withIndent('  ').convert(value);
 
+  Future<void> _showPhenotype(
+    Map<String, dynamic> phenotype,
+  ) => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      key: const ValueKey('agent-phenotype-dialog'),
+      title: Text('${phenotype['label'] ?? 'HPO 表型'}'),
+      content: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('中文名称：${phenotype['label'] ?? '未提供'}'),
+            Text('English: ${phenotype['english_name'] ?? '未提供'}'),
+            const SizedBox(height: 10),
+            SelectableText('HPO: ${phenotype['hpo_id'] ?? '未提供编码'}'),
+            if ('${phenotype['category'] ?? ''}'.isNotEmpty)
+              Text('专科分类：${phenotype['category']}'),
+            if ('${phenotype['matched_term'] ?? ''}'.isNotEmpty)
+              Text('原文匹配：${phenotype['matched_term']}'),
+            if ('${phenotype['check_points'] ?? ''}'.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('资料核对：${phenotype['check_points']}'),
+            ],
+            const SizedBox(height: 10),
+            Text(
+              '来源：${phenotype['source'] ?? 'Human Phenotype Ontology (HPO)'}',
+            ),
+            SelectableText(
+              '${phenotype['source_url'] ?? 'https://hpo.jax.org/'}',
+              key: const ValueKey('agent-phenotype-source-url'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+      ],
+    ),
+  );
+
+  List<Map<String, String>> _conflictLocations(Map<String, dynamic> conflict) {
+    String? normalizeSection(dynamic value) {
+      var section = '$value'.trim();
+      if (section.startsWith('sections.')) {
+        section = section.substring('sections.'.length);
+      }
+      if (agentSectionLabels.containsKey(section)) return section;
+      return switch (section) {
+        'symptoms' => 'chief_complaint',
+        'examination' => 'ophthalmic_examination',
+        'history' => 'past_history',
+        'disease' => 'preliminary_diagnosis',
+        _ => null,
+      };
+    }
+
+    final rawLocations = conflict['locations'];
+    final candidates = <Map<String, dynamic>>[];
+    if (rawLocations is List) {
+      candidates.addAll(
+        rawLocations.whereType<Map>().map(
+          (item) => Map<String, dynamic>.from(item),
+        ),
+      );
+    }
+    if (candidates.isEmpty && conflict['fields'] is List) {
+      candidates.addAll(
+        (conflict['fields'] as List).map(
+          (field) => <String, dynamic>{'field_path': field},
+        ),
+      );
+    }
+    if (candidates.isEmpty) candidates.add(conflict);
+
+    final locations = <String, Map<String, String>>{};
+    for (final candidate in candidates) {
+      final section =
+          normalizeSection(candidate['section']) ??
+          normalizeSection(candidate['field_path'] ?? candidate['field']);
+      if (section == null) continue;
+      locations.putIfAbsent(
+        section,
+        () => {
+          'section': section,
+          'label': '${candidate['field_label'] ?? agentSectionLabels[section]}',
+        },
+      );
+    }
+    return locations.values.toList();
+  }
+
+  Future<void> _locateConflict(
+    Map<String, dynamic> conflict, {
+    String? targetSection,
+  }) async {
+    final locations = _conflictLocations(conflict);
+    final section =
+        targetSection ??
+        (locations.isEmpty ? null : locations.first['section']);
+    if (section == null) return;
+    final target = _sectionAnchors[section]?.currentContext;
+    if (target == null) return;
+    setState(() => _focusedSection = section);
+    await Scrollable.ensureVisible(
+      target,
+      alignment: 0.12,
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeInOut,
+    );
+  }
+
   Widget _artifactPanel(AgentRun run) {
     final editable = run.status == 'waiting_review' && !_busy;
     final missing = (run.quality['missing'] as List? ?? [])
@@ -922,8 +1041,9 @@ class _AgentPageState extends State<AgentPage> {
               runSpacing: 6,
               children: run.phenotypes
                   .map(
-                    (p) => Chip(
+                    (p) => ActionChip(
                       visualDensity: VisualDensity.compact,
+                      onPressed: () => _showPhenotype(p),
                       label: Text(
                         '${p['label']} (${p['hpo_id']})',
                         style: const TextStyle(fontSize: 11),
@@ -936,6 +1056,7 @@ class _AgentPageState extends State<AgentPage> {
           const SizedBox(height: 16),
           for (final entry in agentSectionLabels.entries)
             Padding(
+              key: _sectionAnchors[entry.key],
               padding: const EdgeInsets.only(bottom: 16),
               child: TextField(
                 key: ValueKey('agent-section-${entry.key}'),
@@ -944,7 +1065,13 @@ class _AgentPageState extends State<AgentPage> {
                 minLines: 2,
                 maxLines: 10,
                 onChanged: (_) => setState(() => _draftDirty = true),
-                decoration: InputDecoration(labelText: entry.value),
+                decoration: InputDecoration(
+                  labelText: entry.value,
+                  filled: _focusedSection == entry.key,
+                  fillColor: _focusedSection == entry.key
+                      ? const Color(0xFFFFF2C9)
+                      : null,
+                ),
               ),
             ),
           const Text(
@@ -970,25 +1097,66 @@ class _AgentPageState extends State<AgentPage> {
             ),
             const SizedBox(height: 6),
             for (final c in conflicts)
-              CheckboxListTile(
-                key: ValueKey('agent-conflict-${c['id']}'),
-                contentPadding: EdgeInsets.zero,
-                value: _confirmedConflicts.contains('${c['id']}'),
-                onChanged: editable
-                    ? (checked) => setState(() {
-                        final id = '${c['id']}';
-                        if (checked == true) {
-                          _confirmedConflicts.add(id);
-                        } else {
-                          _confirmedConflicts.remove(id);
-                        }
-                      })
-                    : null,
-                title: Text(
-                  '${c['title'] ?? '一致性提示'}',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text('${c['detail'] ?? ''}'),
+              Builder(
+                builder: (context) {
+                  final locations = _conflictLocations(c);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        CheckboxListTile(
+                          key: ValueKey('agent-conflict-${c['id']}'),
+                          contentPadding: EdgeInsets.zero,
+                          value: _confirmedConflicts.contains('${c['id']}'),
+                          onChanged: editable
+                              ? (checked) => setState(() {
+                                  final id = '${c['id']}';
+                                  if (checked == true) {
+                                    _confirmedConflicts.add(id);
+                                  } else {
+                                    _confirmedConflicts.remove(id);
+                                  }
+                                })
+                              : null,
+                          title: Text(
+                            '${c['severity'] ?? 'Warning'} · ${c['title'] ?? '一致性提示'}',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            '${c['detail'] ?? ''}'
+                            '${c['suggestion'] == null ? '' : '\n建议修订：${c['suggestion']}'}',
+                          ),
+                        ),
+                        if (locations.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 12, bottom: 4),
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                for (final location in locations)
+                                  TextButton.icon(
+                                    key: ValueKey(
+                                      'agent-conflict-locate-${c['id']}-${location['section']}',
+                                    ),
+                                    onPressed: () => _locateConflict(
+                                      c,
+                                      targetSection: location['section'],
+                                    ),
+                                    icon: const Icon(
+                                      Icons.my_location_outlined,
+                                      size: 16,
+                                    ),
+                                    label: Text('定位：${location['label']}'),
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
               ),
           ],
           const SizedBox(height: 18),
@@ -1047,7 +1215,10 @@ class _AgentPageState extends State<AgentPage> {
                 FilledButton.icon(
                   key: const ValueKey('agent-confirm'),
                   onPressed:
-                      _busy || _conflict || _draftDirty || hasUnconfirmedConflicts
+                      _busy ||
+                          _conflict ||
+                          _draftDirty ||
+                          hasUnconfirmedConflicts
                       ? null
                       : _confirm,
                   icon: const Icon(Icons.task_alt),

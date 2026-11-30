@@ -2,26 +2,27 @@
 from __future__ import annotations
 
 import asyncio
-import html
 import io
 import json
 import logging
-import re
+import os
 import secrets
 import sqlite3
 import time
 import warnings
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
 import httpx
 import anyio
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from websockets.asyncio.client import connect
@@ -38,6 +39,9 @@ try:
     )
     from .consultations import install_consultations
     from .database import Database, digest, hash_password, new_id, now, verify_password
+    from .ophthalmology import DISEASE_CARDS, PHENOTYPE_CATALOG
+    from .ophthalmology.timeline import build_patient_timelines
+    from .reporting import printable_html, printable_pdf
     from .services import ProviderError, Settings, SYSTEM_PROMPT, analyze_images, analyze_risk, answer, answer_stream, send_sms
 except ImportError:
     from records import DraftInput, DraftUpdate, DraftStore, public_image, review_record, review_markdown
@@ -51,6 +55,9 @@ except ImportError:
     )
     from consultations import install_consultations
     from database import Database, digest, hash_password, new_id, now, verify_password
+    from ophthalmology import DISEASE_CARDS, PHENOTYPE_CATALOG
+    from ophthalmology.timeline import build_patient_timelines
+    from reporting import printable_html, printable_pdf
     from services import ProviderError, Settings, SYSTEM_PROMPT, analyze_images, analyze_risk, answer, answer_stream, send_sms
 
 logger = logging.getLogger('qingyan')
@@ -183,7 +190,35 @@ def create_app(settings: Settings | None = None):
     upload_dir.mkdir(parents=True, exist_ok=True)
     if settings.mode == 'demo':
         db.seed()
-    app = FastAPI(title='清眼智慧眼科辅助诊疗系统', version='1.1.0', description='独立 REST 与 WebSocket 接口。演示结果明确标记。')
+
+    async def demo_reset_loop():
+        while True:
+            await asyncio.sleep(settings.demo_reset_interval_seconds)
+            old_uploads = db.reset_demo()
+            upload_root = upload_dir.resolve()
+            for old_path in old_uploads:
+                target = Path(old_path).resolve()
+                if target.is_relative_to(upload_root) and target.is_file():
+                    target.unlink(missing_ok=True)
+            logger.info('Configured demo-account reset completed.')
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        task = None
+        if settings.mode == 'demo' and settings.demo_reset_interval_seconds > 0:
+            task = asyncio.create_task(demo_reset_loop())
+            _app.state.demo_reset_task = task
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    app = FastAPI(
+        title='清眼智慧眼科辅助诊疗系统', version='1.1.0',
+        description='独立 REST 与 WebSocket 接口。演示结果明确标记。', lifespan=lifespan,
+    )
     app.state.db = db
     app.state.settings = settings
     models = ModelConfigStore(db, settings)
@@ -236,6 +271,15 @@ def create_app(settings: Settings | None = None):
     def resource(table: str, resource_id: str, owner_id: str):
         return json.loads(owned(table, resource_id, owner_id)['data'])
 
+    def patient_timelines(owner_id: str, patient_name: str | None = None, limit: int = 5):
+        rows = db.all(
+            'SELECT data FROM cases WHERE owner_id=? ORDER BY created_at DESC LIMIT 2000',
+            (owner_id,),
+        )
+        return build_patient_timelines(
+            [json.loads(row['data']) for row in rows], patient_name=patient_name, limit=limit,
+        )
+
     def image_records(ids: list[str], owner_id: str):
         if len(ids) > 8 or len(set(ids)) != len(ids):
             raise HTTPException(422, '最多关联 8 张不重复图像。')
@@ -255,6 +299,16 @@ def create_app(settings: Settings | None = None):
             'keywords': extract_medical_keywords(body.text),
         }
 
+    @app.get('/api/ophthalmology/knowledge')
+    def ophthalmology_knowledge(category: str | None = Query(default=None, max_length=60), _account=Depends(user)):
+        phenotypes = [item for item in PHENOTYPE_CATALOG if not category or item['category'] == category]
+        cards = [item for item in DISEASE_CARDS if not category or item['category'] == category]
+        return {
+            'phenotypes': phenotypes,
+            'disease_cards': cards,
+            'notice': '知识卡与 HPO 映射用于教育和资料整理，不是个体诊断或处方建议。',
+        }
+
     @app.post('/api/references/search')
     def search_ophthalmic_references(body: ReferenceSearchRequest, _account=Depends(user)):
         knowledge_path = Path(__file__).with_name('agent_knowledge.json')
@@ -271,6 +325,10 @@ def create_app(settings: Settings | None = None):
     @app.get('/api/drafts/{draft_id}')
     def get_draft(draft_id: str, account=Depends(user)):
         return drafts.get(draft_id, account['id'])
+
+    @app.get('/api/drafts/{draft_id}/history')
+    def draft_history(draft_id: str, account=Depends(user)):
+        return drafts.history(draft_id, account['id'])
 
     @app.patch('/api/drafts/{draft_id}')
     def update_draft(draft_id: str, body: DraftUpdate, account=Depends(user)):
@@ -582,6 +640,16 @@ def create_app(settings: Settings | None = None):
     def cases(account=Depends(user)):
         return db.json_list('cases', account['id'])
 
+    @app.get('/api/timeline')
+    def patient_timeline(
+        patient_name: str | None = Query(default=None, max_length=50),
+        limit: int = Query(default=5, ge=1, le=20),
+        account=Depends(user),
+    ):
+        if patient_name is not None and not patient_name.strip():
+            raise HTTPException(422, '患者姓名筛选不能为空。')
+        return patient_timelines(account['id'], patient_name, limit)
+
     @app.get('/api/cases/{case_id}')
     def case_detail(case_id: str, account=Depends(user)):
         case = resource('cases', case_id, account['id'])
@@ -589,8 +657,55 @@ def create_app(settings: Settings | None = None):
         reports = [json.loads(row['data']) for row in db.all(
             'SELECT data FROM reports WHERE case_id=? AND owner_id=? ORDER BY created_at DESC', (case_id, account['id']))]
         review_data = {**case, 'age_text': str(case['age']), 'supplement': ''}
+        timeline_data = patient_timelines(account['id'], case.get('patient_name'), 1)
+        timeline = next((item for item in timeline_data['patients'] if item['patient_name'] == case.get('patient_name')), None)
         return {**case, 'images': [public_image(image) for image in images], 'reports': reports,
-                'review': review_record(review_data, case.get('analysis'))}
+                'review': review_record(review_data, case.get('analysis')), 'timeline': timeline,
+                'timeline_notice': timeline_data['notice']}
+
+    @app.get('/api/cases/{case_id}/history')
+    def case_history(case_id: str, account=Depends(user)):
+        resource('cases', case_id, account['id'])
+        rows = db.all(
+            'SELECT data FROM reports WHERE case_id=? AND owner_id=? ORDER BY created_at,id',
+            (case_id, account['id']),
+        )
+        snapshots = []
+        previous = None
+        field_labels = {
+            'age': '年龄', 'age_text': '年龄', 'sex': '性别', 'symptoms': '主诉', 'present_illness': '现病史',
+            'history': '既往史', 'allergy_medication_history': '过敏与用药史', 'examination': '眼科专科检查',
+            'auxiliary_examination': '辅助检查', 'disease': '评估方向', 'supplement': '补充问诊',
+            'treatment_medical_orders': '治疗医嘱', 'follow_up_plan': '随访计划',
+        }
+        for row in rows:
+            report = json.loads(row['data'])
+            snapshot = report.get('case_snapshot')
+            changes = []
+            if isinstance(snapshot, dict) and isinstance(previous, dict):
+                for field, label in field_labels.items():
+                    if previous.get(field) != snapshot.get(field):
+                        changes.append({
+                            'field': field, 'label': label,
+                            'before': previous.get(field), 'after': snapshot.get(field),
+                        })
+                before_sections, after_sections = previous.get('sections', {}), snapshot.get('sections', {})
+                if isinstance(before_sections, dict) and isinstance(after_sections, dict):
+                    for section in sorted(set(before_sections) | set(after_sections)):
+                        if before_sections.get(section) != after_sections.get(section):
+                            changes.append({
+                                'field': f'sections.{section}', 'label': section,
+                                'before': before_sections.get(section), 'after': after_sections.get(section),
+                            })
+            snapshots.append({
+                'report_id': report.get('id'), 'title': report.get('title'),
+                'created_at': report.get('created_at'), 'mode': report.get('mode'),
+                'snapshot_available': isinstance(snapshot, dict), 'snapshot': snapshot,
+                'changes_from_previous': changes,
+            })
+            if isinstance(snapshot, dict):
+                previous = snapshot
+        return {'case_id': case_id, 'versions': snapshots}
 
     @app.post('/api/cases/{case_id}/analyze')
     async def analyze(case_id: str, account=Depends(user)):
@@ -632,6 +747,7 @@ def create_app(settings: Settings | None = None):
                     f'## 辅助摘要\n\n{summary}\n\n' + review_markdown(review) + f'生成时间：{now()}\n')
         return db.insert_json('reports', account['id'], {'case_id': case_id, 'input_fingerprint': fingerprint,
             'schema_version': 2, 'supplement': body.supplement, 'disease': body.disease, 'review': review,
+            'case_snapshot': {**case, **body.model_dump()},
             'title': f'{case["patient_name"]} · 辅助问诊报告', 'patient_name': case['patient_name'], 'mode': mode,
             'summary': summary, 'markdown': markdown}, case_id)
 
@@ -650,22 +766,16 @@ def create_app(settings: Settings | None = None):
         return {'message': '报告已删除。'}
 
     @app.get('/api/reports/{report_id}/export')
-    def export_report(report_id: str, format: Literal['markdown', 'html'] = 'markdown', account=Depends(user)):
+    def export_report(report_id: str, format: Literal['markdown', 'html', 'pdf'] = 'markdown', account=Depends(user)):
         report = resource('reports', report_id, account['id'])
         if format == 'markdown':
             content, mime, extension = report['markdown'], 'text/markdown; charset=utf-8', 'md'
-        else:
-            blocks = []
-            for paragraph in report['markdown'].split('\n\n'):
-                escaped = html.escape(paragraph)
-                if paragraph.startswith('# '):
-                    blocks.append(f'<h1>{html.escape(paragraph[2:])}</h1>')
-                elif paragraph.startswith('## '):
-                    blocks.append(f'<h2>{html.escape(paragraph[3:])}</h2>')
-                else:
-                    blocks.append(f'<p>{escaped.replace(chr(10), "<br>")}</p>')
-            content = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>清眼辅助问诊报告</title><style>body{max-width:800px;margin:40px auto;padding:0 24px;font:16px/1.8 sans-serif;color:#173b3a}h1{font-size:26px}h2{font-size:20px;margin-top:32px}p{overflow-wrap:anywhere}@media print{body{margin:0;max-width:none}}</style><body>' + ''.join(blocks) + '</body></html>'
+        elif format == 'html':
+            content = printable_html(report['markdown'], report.get('title', '清眼眼科资料整理报告'))
             mime, extension = 'text/html; charset=utf-8', 'html'
+        else:
+            content = printable_pdf(report['markdown'], report.get('title', '清眼眼科资料整理报告'))
+            mime, extension = 'application/pdf', 'pdf'
         filename = quote(f'清眼报告_{report_id[:8]}.{extension}')
         return Response(content, media_type=mime, headers={'Content-Disposition': f"attachment; filename*=UTF-8''{filename}", 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'"})
 
@@ -790,12 +900,15 @@ def create_app(settings: Settings | None = None):
             except RuntimeError:
                 pass
 
+    static_dir = Path(os.getenv('STATIC_DIR', str(Path(__file__).with_name('static'))).strip()).resolve()
+    if (static_dir / 'index.html').is_file():
+        app.mount('/', StaticFiles(directory=str(static_dir), html=True), name='web')
+
     return app
 
 
 app = create_app()
 
 if __name__ == '__main__':
-    import os
     import uvicorn
     uvicorn.run(app, host=os.getenv('HOST', '127.0.0.1'), port=int(os.getenv('PORT', '8765')))

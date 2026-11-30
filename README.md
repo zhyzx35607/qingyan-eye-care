@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-以下脚本适用于 Windows PowerShell。需要 Python 3.11+、Flutter，以及可用的网络连接；Android 开发另需 Android SDK 和兼容 JDK。Flutter 所带 Dart 版本需满足 `app/pubspec.yaml` 中的约束。
+以下脚本适用于 Windows PowerShell。需要 Python 3.12+、Flutter，以及可用的网络连接；Android 开发另需 Android SDK 和兼容 JDK。Flutter 所带 Dart 版本需满足 `app/pubspec.yaml` 中的约束。
 
 ```powershell
 git clone https://github.com/zhyzx35607/qingyan-eye-care.git
@@ -14,6 +14,14 @@ cd qingyan-eye-care
 powershell -ExecutionPolicy Bypass -File scripts/setup.ps1
 powershell -ExecutionPolicy Bypass -File scripts/start.ps1
 ```
+
+也可用 Docker Compose 在单个端口运行 Flutter Web 与 FastAPI：
+
+```powershell
+docker compose up --build
+```
+
+打开 `http://127.0.0.1:8765`。SQLite 数据库与上传文件保存在 Compose 命名卷中。默认演示数据定时重置关闭；如需仅定期重置固定演示账户 `student` 的样例资料，可在运行环境设置 `DEMO_RESET_INTERVAL_SECONDS`（秒）。生产或实时模式请保持该值为 `0`。其他注册账户不受演示重置影响。
 
 打开 `http://127.0.0.1:5180`，使用演示账号 `student`、密码 `Demo@2026` 登录。演示手机号为 `13800000000`，本地验证码显示在页面，不发送真实短信。首次启动会创建合成示例记录；也可以注册独立账户体验数据隔离。
 
@@ -24,12 +32,15 @@ powershell -ExecutionPolicy Bypass -File scripts/start.ps1
 - 账户注册、密码与验证码登录、登录状态保存、角色入口和账户数据隔离。
 - 智能问诊与深度思考（DeepThought）：流式多轮问诊、`<thinking>` / `<think>` 流式解析折叠与耗时展示、动态引导式追问 Chips（点击锁定合并发送）、HPO 眼科表型标签与图像附件。
 - 受控 Agent 资料助手：可见任务计划、6 种受控工具（含 HPO 表型提取、BM25 循证文献检索）、十段式眼科专科病历草稿（兼容旧六段）、前后矛盾质控提示、医生逐条人工确认后归档。
+- 本地眼科知识目录：139 项双语 HPO 表型映射、36 张合成眼病/红旗教育卡；表型标签可回看 HPO 来源和录入核对提示。
+- 十段式病历质控：32 条确定性矛盾与缺项规则，包含精确字段定位、Blocker/Warning/Info 等级和人工修订建议；200 份合成记录用于离线回归。
 - 多角色问诊语音总结：支持医生 / 患者 / 家属第三角色补充与异议识别、医学关键词高亮、讨论要点/初步结论/待办事项生成，并支持一键转入十段式病历草稿或受控 Agent 助手。
 - 患者资料、眼底/OCT 图像上传、分析结果展示、补充问诊和报告生成。
 - 部分资料草稿保存、附件与进度恢复、版本冲突保护，以及患者档案搜索和继续编辑。
+- 草稿版本快照与前后版本字段对比；病例归档报告快照可逐版比较。工作台和病例详情展示从明确标注检查数值提取的眼压/视力时间线。
 - 资料完整性检查、缺项定位、临床矛盾提示和来源说明；报告保存生成时的检查快照。
 - 图像格式与尺寸校验、分类结果和可选 PNG 病灶掩膜预览。
-- 报告搜索、详情、删除、Markdown 导出和可打印 HTML 导出。
+- 报告搜索、详情、删除、Markdown、打印优化 HTML 与 PDF 导出。
 - 风险结果与健康资料查询历史。
 - 文本模型配置草稿、连接测试、按账户启用或切回演示。
 - 实时语音的采集、WebSocket 传输、播放、静音、打断和挂断适配代码。
@@ -64,6 +75,9 @@ app/lib/
   widgets/           公共组件与资料检查展示
 server/
   main.py            HTTP/WebSocket 路由、鉴权和业务流程
+  emr_qc.py          十段式病历字段定位与一致性规则
+  ophthalmology/     HPO 目录、知识卡与检查时间线
+  benchmarks/        200 份合成病历及离线质控评测
   database.py        SQLite 持久化与初始化
   services.py        外部服务适配器
   model_config.py    账户模型配置与连接测试
@@ -89,7 +103,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
 powershell -ExecutionPolicy Bypass -File scripts/verify-android.ps1 -NativeShare
 ```
 
-2026 年 11 月 27 日，公开版本在 Windows 上通过了 **111 项后端 pytest 测试、49 项 Flutter 测试**，`flutter analyze --no-pub` 零问题，Web 发布构建成功。数据库共 15 张表（含 `agent_runs`、`agent_events` 与 `consultations`）。测试使用虚构账户、合成图像及协议夹具，请在自己的环境中重新运行上述命令。详情见 [测试说明](docs/testing.md)。
+项目通过 GitHub Actions 并行检查后端与 Flutter。完整本地验收命令为 `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`；另执行 Web 发布构建、200 例基准和脱敏扫描。测试使用虚构账户、合成图像及协议夹具，不能证明真实临床效果。详情见 [测试说明](docs/testing.md) 与 [200 例合成质控报告](docs/emr-qc-benchmark-200.md)。
 
 Android 集成测试会构建测试入口 APK。测试结束后，重新运行 `flutter build apk --debug` 并安装普通入口版本。应用依赖锁定在 `app/pubspec.lock`，Python 版本锁定在 `server/requirements-lock.txt`。Windows 跨盘构建已禁用 Kotlin 增量缓存，避免 Pub 缓存与工程路径根不同导致编译失败。
 

@@ -39,6 +39,7 @@ class RecordsApi extends Api {
   final requested = <String>[];
   final deleted = <String>[];
   bool draftsUnavailable = false;
+  bool timelineUnavailable = false;
   Completer<dynamic>? draftRead;
   List<Map<String, dynamic>> drafts = [
     {
@@ -77,6 +78,19 @@ class RecordsApi extends Api {
       },
     ],
     'review': reviewFixture(),
+    'timeline': {
+      'visits': [
+        {
+          'case_id': 'c1',
+          'created_at': '2026-11-05T10:00:00Z',
+          'measurements': {
+            'iop_mm_hg': {'right': 17.0},
+            'visual_acuity_decimal': {'right': 0.8},
+          },
+        },
+      ],
+    },
+    'timeline_notice': '趋势仅使用明确标注的检查值。',
     'reports': [
       {'id': 'r1', 'title': '首次诊疗报告'},
     ],
@@ -103,7 +117,12 @@ class RecordsApi extends Api {
             ? {...drafts.first, 'age_text': '24', 'supplement': '服务端最新草稿'}
             : await draftRead!.future;
       case '/cases/c1':
-        return caseDetail;
+        final detail = caseDetail;
+        if (timelineUnavailable) {
+          detail.remove('timeline');
+          detail.remove('timeline_notice');
+        }
+        return detail;
       case '/reports/r1':
         return {
           'id': 'r1',
@@ -318,6 +337,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('患者病例详情'), findsOneWidget);
       expect(find.text('继续诊疗'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('case-detail-narrow-layout')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('case-detail-trend')), findsOneWidget);
+      expect(find.text('眼压（mmHg）'), findsOneWidget);
       await tester.ensureVisible(find.text('左眼检查.png\n眼底图像 · 640 × 480 像素'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -338,6 +363,81 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'case detail switches to two columns at tablet and desktop widths',
+    (tester) async {
+      for (final size in [const Size(800, 900), const Size(1440, 1000)]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        final api = RecordsApi();
+        await openRecords(tester, api);
+        await tester.tap(find.text('患者病例'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('查看病例'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('case-detail-wide-layout')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('case-detail-trend')), findsOneWidget);
+        expect(find.text('已有报告（1）'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byTooltip('关闭病例'));
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+
+  testWidgets('case detail keeps core fields when no timeline is returned', (
+    tester,
+  ) async {
+    narrowScreen(tester);
+    final api = RecordsApi()..timelineUnavailable = true;
+    await openRecords(tester, api);
+    await tester.tap(find.text('患者病例'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('查看病例'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('case-detail-narrow-layout')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('case-detail-trend')), findsNothing);
+    expect(find.text('眼部干涩，记录症状变化与持续时间。' * 8), findsOneWidget);
+    expect(find.text('资料完整性检查'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('case detail remains stacked below the two-column breakpoint', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(760, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = RecordsApi();
+    await openRecords(tester, api);
+    await tester.tap(find.text('患者病例'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('查看病例'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('case-detail-narrow-layout')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('case-detail-wide-layout')), findsNothing);
+    expect(find.byKey(const ValueKey('case-detail-trend')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'review preserves provenance modes and only missing items invoke editing',

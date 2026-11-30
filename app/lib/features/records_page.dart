@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/api.dart';
 import '../widgets/record_review.dart';
+import '../widgets/ophthalmic_trend.dart';
 import '../widgets/ui.dart';
 import 'reports_page.dart';
 
@@ -330,7 +331,7 @@ class _CaseDialogState extends State<_CaseDialog> {
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
+        constraints: const BoxConstraints(maxWidth: 1080),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -358,11 +359,9 @@ class _CaseDialogState extends State<_CaseDialog> {
               if (_requesting) const LinearProgressIndicator(),
               const SizedBox(height: 8),
               Flexible(
-                child: SingleChildScrollView(
-                  key: const ValueKey('case-detail-scroll'),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final leftColumn = <Widget>[
                       _detail('患者', _value(record['patient_name'], '未命名患者')),
                       _detail(
                         '年龄 / 性别',
@@ -385,6 +384,19 @@ class _CaseDialogState extends State<_CaseDialog> {
                           child: Text(
                             '${_value(image['name'], '未命名图像')}\n${_modality(image['modality'])} · ${image['width'] ?? '?'} × ${image['height'] ?? '?'} 像素',
                           ),
+                        ),
+                    ];
+                    final timeline = record['timeline'];
+                    final visits = timeline is Map
+                        ? _maps(timeline['visits'])
+                        : <Map<String, dynamic>>[];
+                    final rightColumn = <Widget>[
+                      if (visits.isNotEmpty)
+                        OphthalmicTrendCard(
+                          key: const ValueKey('case-detail-trend'),
+                          patientName: _value(record['patient_name'], '患者'),
+                          visits: visits,
+                          notice: _value(record['timeline_notice']),
                         ),
                       if (record['review'] is Map) ...[
                         const SizedBox(height: 20),
@@ -415,8 +427,39 @@ class _CaseDialogState extends State<_CaseDialog> {
                         const SizedBox(height: 12),
                         InlineNotice(text: _error!, error: true),
                       ],
-                    ],
-                  ),
+                    ];
+                    final wide = constraints.maxWidth >= 720;
+                    return SingleChildScrollView(
+                      key: const ValueKey('case-detail-scroll'),
+                      child: wide
+                          ? Row(
+                              key: const ValueKey('case-detail-wide-layout'),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: leftColumn,
+                                  ),
+                                ),
+                                const SizedBox(width: 20),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: rightColumn,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Column(
+                              key: const ValueKey('case-detail-narrow-layout'),
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [...leftColumn, ...rightColumn],
+                            ),
+                    );
+                  },
                 ),
               ),
               const SizedBox(height: 16),

@@ -1,5 +1,28 @@
 # 测试与构建
 
+## 2026-11-30 本轮验收
+
+| 检查 | 结果 |
+|---|---|
+| `ruff check server` | **通过，0 errors** |
+| `.venv\Scripts\python.exe -m pytest -q` | **331 项通过** |
+| `python -m server.benchmarks.run_qc_eval` | **200 项合成记录；32 条规则；Precision / Recall / F1 均为 100%** |
+| `flutter analyze --no-pub` | **No issues found** |
+| `flutter test --no-pub` | **71 项通过** |
+| `flutter build web --release --no-wasm-dry-run` | **成功生成 `app/build/web`** |
+| `python <goal-cards-root>\scripts\desensitize_check.py <repository-path>` | **扫描 133 个文件；0 个禁止项与敏感命中** |
+| `docker compose config --quiet` | **通过** |
+
+病历基准全部为纯合成样例；这些指标表示规则回归表现，不代表真实病历的临床准确率。Docker Compose 配置已验证；是否能构建本地镜像取决于 Docker Engine 是否运行。
+
+运行以上本地验证：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
+```
+
+## 2026-11-27 公开版基线
+
 2026-11-27，公开版本在 Windows、Flutter、Dart、Python 3.12 环境执行全量验证：
 
 | 检查 | 结果 |

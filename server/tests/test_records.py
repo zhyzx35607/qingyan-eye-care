@@ -243,7 +243,8 @@ def test_case_detail_associates_reports_and_preserves_review_snapshots(client):
     assert client.post(report_path, headers=headers,
         json={'supplement': '无', 'disease': '干眼相关资料'}).json() == complete
     assert client.get(f'/api/reports/{initial["id"]}', headers=headers).json() == initial
-    status = lambda report: next(item['status'] for item in report['review']['items'] if item['field'] == 'supplement')
+    def status(report):
+        return next(item['status'] for item in report['review']['items'] if item['field'] == 'supplement')
     assert status(initial) == 'missing' and status(complete) == 'recorded'
     assert any(item['source'] == 'local_template' for item in complete['review']['evidence'])
     assert '## 资料完整性检查' in complete['markdown'] and '## 资料来源' in complete['markdown']

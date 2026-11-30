@@ -352,7 +352,9 @@ class AgentStore:
 
     def available(self, run):
         statuses = {s['tool']: s['status'] for s in run['plan']}
-        done = lambda name: statuses.get(name, 'skipped') in ('completed', 'skipped')
+        def done(name):
+            return statuses.get(name, 'skipped') in ('completed', 'skipped')
+
         if not done('check_record'):
             return ['check_record']
         if 'extract_phenotypes' in statuses and not done('extract_phenotypes'):
@@ -661,6 +663,13 @@ class AgentStore:
                 'schema_version': 3,
                 'title': record['patient_name'] + ' · Agent 资料整理报告',
                 'patient_name': record['patient_name'],
+                'case_snapshot': {
+                    **case,
+                    **record,
+                    'age': parsed_age(record['age_text']),
+                    'age_text': record['age_text'],
+                    'sections': artifact['sections'],
+                },
                 'mode': run['mode'],
                 'summary': artifact['sections']['preliminary_diagnosis'],
                 'markdown': markdown,

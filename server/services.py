@@ -24,6 +24,7 @@ class Settings:
     database_path: str = str(ROOT / 'data' / 'qingyan.sqlite3')
     upload_dir: str = str(ROOT / 'data' / 'uploads')
     session_hours: int = 24
+    demo_reset_interval_seconds: int = 0
     ai_base_url: str = ''
     ai_api_key: str = ''
     ai_model: str = ''
@@ -48,6 +49,7 @@ class Settings:
                    database_path=local_path('DATABASE_PATH', 'data/qingyan.sqlite3'),
                    upload_dir=local_path('UPLOAD_DIR', 'data/uploads'),
                    session_hours=int(os.getenv('SESSION_HOURS', '24')),
+                   demo_reset_interval_seconds=max(0, int(os.getenv('DEMO_RESET_INTERVAL_SECONDS', '0'))),
                    ai_base_url=os.getenv('AI_BASE_URL', '').rstrip('/'),
                    ai_api_key=os.getenv('AI_API_KEY', ''), ai_model=os.getenv('AI_MODEL', ''),
                    image_api_url=os.getenv('IMAGE_API_URL', ''), image_api_key=os.getenv('IMAGE_API_KEY', ''),

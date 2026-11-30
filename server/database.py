@@ -80,6 +80,9 @@ CREATE TABLE IF NOT EXISTS model_configs (
 CREATE TABLE IF NOT EXISTS drafts (
  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), data TEXT NOT NULL,
  version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS draft_history (
+ draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+ created_at TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(draft_id,version));
 CREATE TABLE IF NOT EXISTS agent_runs (
  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), status TEXT NOT NULL,
  version INTEGER NOT NULL DEFAULT 1, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -92,6 +95,7 @@ CREATE TABLE IF NOT EXISTS consultations (
 CREATE INDEX IF NOT EXISTS idx_consultations_owner ON consultations(owner_id,updated_at);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_owner ON agent_runs(owner_id,updated_at);
 CREATE INDEX IF NOT EXISTS idx_drafts_owner ON drafts(owner_id,updated_at);
+CREATE INDEX IF NOT EXISTS idx_draft_history_created ON draft_history(draft_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_conversations_owner ON conversations(owner_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_reports_owner ON reports(owner_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
@@ -107,6 +111,10 @@ class Database:
             columns = {row['name'] for row in conn.execute('PRAGMA table_info(messages)')}
             if 'mode' not in columns:
                 conn.execute('ALTER TABLE messages ADD COLUMN mode TEXT')
+            conn.execute(
+                'INSERT OR IGNORE INTO draft_history(draft_id,version,created_at,data) '
+                'SELECT id,version,updated_at,data FROM drafts'
+            )
 
     @contextmanager
     def connection(self):
@@ -155,8 +163,80 @@ class Database:
             return
         user_id = new_id()
         self.execute('INSERT INTO users VALUES (?,?,?,?,?,?,?)', (user_id, 'student', hash_password('Demo@2026'), '演示同学', '13800000000', 'doctor', now()))
-        case = self.insert_json('cases', user_id, {'patient_name': '演示患者', 'age': 25, 'sex': '女', 'symptoms': '演示主诉：长时间使用屏幕后眼部不适', 'history': '演示数据，无真实患者信息', 'examination': '未提供检查', 'image_ids': [], 'analysis': None})
-        self.insert_json('reports', user_id, {'case_id': case['id'], 'title': '演示患者 · 辅助问诊报告', 'patient_name': '演示患者', 'mode': 'demo', 'summary': '预置演示报告，用于展示报告查询和导出，不包含真实诊断。', 'markdown': '# 清眼辅助问诊报告\n\n**演示数据 · 非真实诊断**\n\n患者：演示患者\n\n本报告用于演示病例资料汇总、报告保存和导出流程。尚未进行医学图像推理，也不提供诊断或处方。\n\n## 资料摘要\n\n长时间使用屏幕后眼部不适。\n\n## 后续资料\n\n请补充症状持续时间、左右眼情况、视力变化和已有检查结果，供专业医师判断。'}, case_id=case['id'])
+        self._insert_demo_records(user_id)
+
+    @staticmethod
+    def _demo_case_and_report():
+        timestamp = now()
+        case_id = new_id()
+        case = {
+            'id': case_id,
+            'created_at': timestamp,
+            'patient_name': '合成演示样例',
+            'age': 25,
+            'sex': '女',
+            'symptoms': '长时间使用屏幕后双眼干涩',
+            'history': '合成演示数据，无真实患者信息',
+            'examination': '双眼视力 0.8；双眼眼压 16 mmHg；尚无其他检查记录',
+            'image_ids': [],
+            'analysis': None,
+        }
+        report = {
+            'id': new_id(),
+            'created_at': timestamp,
+            'case_id': case_id,
+            'schema_version': 2,
+            'title': '合成演示样例 · 资料整理报告',
+            'patient_name': case['patient_name'],
+            'mode': 'demo',
+            'summary': '预置合成样例，用于展示报告查询和导出，不包含真实诊断。',
+            'case_snapshot': case,
+            'markdown': (
+                '# 清眼眼科资料整理报告\n\n**演示数据 · 非真实诊断**\n\n'
+                '本报告用于演示病例资料汇总、报告保存和导出流程。未进行医学图像推理，也不提供诊断或处方。\n\n'
+                '## 资料摘要\n\n长时间使用屏幕后双眼干涩。\n\n'
+                '## 后续资料\n\n症状记录和检查数值为合成样例，请由专业人员结合实际检查复核。'
+            ),
+        }
+        return case, report
+
+    def _insert_demo_records(self, user_id: str):
+        case, report = self._demo_case_and_report()
+        self.execute(
+            'INSERT INTO cases(id,owner_id,data,created_at) VALUES (?,?,?,?)',
+            (case['id'], user_id, json.dumps(case, ensure_ascii=False), case['created_at']),
+        )
+        self.execute(
+            'INSERT INTO reports(id,owner_id,case_id,data,created_at) VALUES (?,?,?,?,?)',
+            (report['id'], user_id, case['id'], json.dumps(report, ensure_ascii=False), report['created_at']),
+        )
+
+    def reset_demo(self) -> list[str]:
+        """Reset only the fixed demo account and return its old upload paths."""
+        removed_upload_paths: list[str] = []
+        with self.connection() as conn:
+            account = conn.execute('SELECT id,phone FROM users WHERE username=?', ('student',)).fetchone()
+            if account is None:
+                return removed_upload_paths
+            user_id, phone = account['id'], account['phone']
+            removed_upload_paths = [row['path'] for row in conn.execute(
+                'SELECT path FROM uploads WHERE owner_id=?', (user_id,)
+            )]
+            conn.execute('DELETE FROM sessions WHERE user_id=?', (user_id,))
+            conn.execute('DELETE FROM sms_codes WHERE phone=?', (phone,))
+            conn.execute('DELETE FROM reports WHERE owner_id=?', (user_id,))
+            for table in ('risk', 'treatments', 'cases', 'drafts', 'agent_runs', 'consultations', 'conversations', 'uploads', 'model_configs'):
+                conn.execute(f'DELETE FROM {table} WHERE owner_id=?', (user_id,))
+            case, report = self._demo_case_and_report()
+            conn.execute(
+                'INSERT INTO cases(id,owner_id,data,created_at) VALUES (?,?,?,?)',
+                (case['id'], user_id, json.dumps(case, ensure_ascii=False), case['created_at']),
+            )
+            conn.execute(
+                'INSERT INTO reports(id,owner_id,case_id,data,created_at) VALUES (?,?,?,?,?)',
+                (report['id'], user_id, case['id'], json.dumps(report, ensure_ascii=False), report['created_at']),
+            )
+        return removed_upload_paths
 
     def create_session(self, user_id: str, hours: int):
         token = secrets.token_urlsafe(32)

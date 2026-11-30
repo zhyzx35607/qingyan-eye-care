@@ -14,8 +14,15 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+typedef ReportDownloadHandler =
+    Future<void> Function(Uint8List bytes, String name, String mime);
+
 /// The transport boundary. Provider credentials only exist on the server.
 class Api extends ChangeNotifier {
+  Api({ReportDownloadHandler? reportDownload})
+    : _reportDownload = reportDownload ?? saveReport;
+
+  final ReportDownloadHandler _reportDownload;
   String baseUrl = const String.fromEnvironment('API_BASE_URL');
   String? token;
   Map<String, dynamic>? user;
@@ -33,7 +40,9 @@ class Api extends ChangeNotifier {
         _prefs.getString('qingyan.server') ??
         (baseUrl.isNotEmpty
             ? baseUrl
-            : (!kIsWeb && defaultTargetPlatform == TargetPlatform.android
+            : (kIsWeb
+                  ? Uri.base.origin
+                  : defaultTargetPlatform == TargetPlatform.android
                   ? 'http://10.0.2.2:8765'
                   : 'http://127.0.0.1:8765'));
     token = _prefs.getString('qingyan.token');
@@ -159,16 +168,27 @@ class Api extends ChangeNotifier {
   }
 
   Future<void> exportReport(String id, String format) async {
+    if (!['html', 'pdf', 'markdown'].contains(format)) {
+      throw ApiException('不支持的报告导出格式。');
+    }
     final data = await _request(
       'GET',
       '/reports/$id/export?format=$format',
       responseType: ResponseType.bytes,
     );
-    final extension = format == 'html' ? 'html' : 'md';
-    await saveReport(
+    final extension = switch (format) {
+      'html' => 'html',
+      'pdf' => 'pdf',
+      _ => 'md',
+    };
+    await _reportDownload(
       Uint8List.fromList(List<int>.from(data)),
       '清眼报告-$id.$extension',
-      format == 'html' ? 'text/html' : 'text/markdown',
+      switch (format) {
+        'html' => 'text/html',
+        'pdf' => 'application/pdf',
+        _ => 'text/markdown',
+      },
     );
   }
 

@@ -32,7 +32,7 @@ class ModelConfig(BaseModel):
             return value
         try:
             url = urlsplit(value)
-            port = url.port
+            url.port
         except ValueError:
             raise ValueError('接口地址格式无效')
         if (url.scheme not in {'http', 'https'} or not url.hostname or url.username

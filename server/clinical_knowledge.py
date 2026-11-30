@@ -12,124 +12,13 @@ from collections import Counter
 from pathlib import Path
 
 try:
+    from .ophthalmology.phenotypes import PHENOTYPE_CATALOG
     from .services import ProviderError
 except ImportError:
+    from ophthalmology.phenotypes import PHENOTYPE_CATALOG
     from services import ProviderError
 
-PHENOTYPE_CATALOG: list[dict] = [
-    {
-        'hpo_id': 'HP:0007663',
-        'label': '视力下降 / 视物模糊',
-        'english_name': 'Reduced visual acuity / Blurred vision',
-        'category': '视觉功能',
-        'synonyms': ['视物模糊', '视力下降', '看不清', '看东西模糊', '视力减退', '视力模糊', 'blurred vision'],
-        'check_points': '需核实单眼或双眼起病、突发还是渐进、远视力/近视力变化及矫正视力数值。',
-    },
-    {
-        'hpo_id': 'HP:0012508',
-        'label': '视物变形',
-        'english_name': 'Metamorphopsia',
-        'category': '黄斑症状',
-        'synonyms': ['视物变形', '直线变弯', '看直线弯曲', '视物扭曲', '变形', 'metamorphopsia'],
-        'check_points': '提示关注黄斑区病变可能，建议核实黄斑 OCT 与 Amsler 方格表检查记录。',
-    },
-    {
-        'hpo_id': 'HP:0100832',
-        'label': '玻璃体混浊 / 飞蚊症',
-        'english_name': 'Vitreous floaters',
-        'category': '玻璃体视网膜',
-        'synonyms': ['飞蚊症', '飞蚊', '眼前黑影', '黑影飘动', '黑点飘动', '蚊子飞', 'floaters'],
-        'check_points': '需核实黑影数量是否短期骤增、是否伴闪光感或固定幕状遮挡，排查视网膜裂孔风险。',
-    },
-    {
-        'hpo_id': 'HP:0030593',
-        'label': '闪光感',
-        'english_name': 'Photopsia',
-        'category': '玻璃体视网膜',
-        'synonyms': ['闪光感', '眼前闪光', '闪电感', '打闪', 'photopsia'],
-        'check_points': '玻璃体视网膜牵拉常见信号，合并飞蚊骤增或视野遮挡时需提示尽快散瞳查周边眼底。',
-    },
-    {
-        'hpo_id': 'HP:0007906',
-        'label': '高眼压 / 眼压升高',
-        'english_name': 'Ocular hypertension',
-        'category': '眼压与青光眼',
-        'synonyms': ['眼压升高', '高眼压', '眼压高', '眼压偏高', 'ocular hypertension'],
-        'check_points': '需记录双侧眼压具体数值（mmHg）、测量方式、中央角膜厚度及视盘杯盘比/视野记录。',
-    },
-    {
-        'hpo_id': 'HP:0000579',
-        'label': '中心暗点 / 视野暗点',
-        'english_name': 'Scotoma',
-        'category': '视野与视神经',
-        'synonyms': ['中心暗点', '暗点', '黑影固定遮挡', '视野黑团', '中间黑影', 'scotoma'],
-        'check_points': '需区分固定暗点与飘动黑影，核实黄斑 OCT、视神经检查与自动视野计结果。',
-    },
-    {
-        'hpo_id': 'HP:0001123',
-        'label': '视野缺损 / 幕状遮挡',
-        'english_name': 'Visual field defect',
-        'category': '视野与视神经',
-        'synonyms': ['视野缺损', '视野遮挡', '幕状遮挡', '余光看不见', '视野缩窄', 'visual field defect'],
-        'check_points': '突发幕状遮挡需警惕视网膜脱离或血管阻塞；渐进性视野缩窄需关注青光眼或视路病变。',
-    },
-    {
-        'hpo_id': 'HP:0000613',
-        'label': '畏光',
-        'english_name': 'Photophobia',
-        'category': '眼表与前节',
-        'synonyms': ['畏光', '怕光', '见光流泪', '强光刺眼', '眩光', 'photophobia'],
-        'check_points': '需结合流泪、眼红、角膜上皮情况或晶状体混浊情况综合记录。',
-    },
-    {
-        'hpo_id': 'HP:0009926',
-        'label': '流泪增多 / 溢泪',
-        'english_name': 'Epiphora / Excessive lacrimation',
-        'category': '眼表与泪器',
-        'synonyms': ['流泪', '溢泪', '迎风流泪', '眼泪多', '流眼泪', 'epiphora'],
-        'check_points': '需区分眼表刺激所致反射性流泪与泪道狭窄/阻塞所致溢泪。',
-    },
-    {
-        'hpo_id': 'HP:0001097',
-        'label': '眼干涩 / 干眼表现',
-        'english_name': 'Keratoconjunctivitis sicca / Dry eye',
-        'category': '眼表与前节',
-        'synonyms': ['眼干', '干涩', '眼睛干涩', '双眼干涩', '异物感', '磨砂感', '灼热感', 'dry eye'],
-        'check_points': '建议记录每日屏幕用眼时长、人工泪液使用史、泪膜破裂时间（BUT）及睑板腺情况。',
-    },
-    {
-        'hpo_id': 'HP:0200026',
-        'label': '眼痛 / 眼胀痛',
-        'english_name': 'Ocular pain',
-        'category': '疼痛与急症信号',
-        'synonyms': ['眼痛', '眼胀', '眼胀痛', '眼球痛', '刺痛', '胀痛', 'ocular pain'],
-        'check_points': '剧烈眼胀痛伴同侧头痛、恶心呕吐或虹视时，须高度警惕急性闭角型青光眼发作。',
-    },
-    {
-        'hpo_id': 'HP:0025337',
-        'label': '结膜充血 / 眼红',
-        'english_name': 'Conjunctival hyperemia / Red eye',
-        'category': '眼表与前节',
-        'synonyms': ['眼红', '眼睛发红', '充血', '结膜充血', '血丝多', 'red eye'],
-        'check_points': '需记录分泌物性状（水样/黏脓性）、是否伴疼痛及视力下降、隐形眼镜配戴史。',
-    },
-    {
-        'hpo_id': 'HP:0000651',
-        'label': '复视 / 重影',
-        'english_name': 'Diplopia',
-        'category': '眼肌与屈光',
-        'synonyms': ['复视', '重影', '看东西重影', '双影', 'diplopia'],
-        'check_points': '关键鉴别为遮盖一眼后重影是否消失（单眼复视多见于屈光/晶状体问题，双眼复视需查眼外肌与神经）。',
-    },
-    {
-        'hpo_id': 'HP:0012798',
-        'label': '虹视',
-        'english_name': 'Halos around lights',
-        'category': '眼压与角膜水肿',
-        'synonyms': ['虹视', '看灯有彩虹圈', '光圈', '彩色光环'],
-        'check_points': '常见于角膜水肿或眼压急剧升高，建议核实眼压与角膜透明度。',
-    },
-]
+# Catalog is maintained in server/ophthalmology/phenotypes.py.
 
 _NEGATION_PATTERN = re.compile(r'(?:无|未见|否认|没有|不伴|未出现)[^，。；,\n]{0,8}$')
 
@@ -218,6 +107,8 @@ def extract_phenotypes(text: str) -> list[dict]:
                 'category': entry['category'],
                 'matched_term': found_term,
                 'check_points': entry['check_points'],
+                'source': entry['source'],
+                'source_url': entry['source_url'],
             })
     return matched
 

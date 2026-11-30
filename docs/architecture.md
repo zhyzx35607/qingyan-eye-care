@@ -1,6 +1,6 @@
 # 清眼系统架构与数据设计
 
-清眼是一个面向眼科健康咨询与辅助诊疗的独立前后端工程。移动端基于 Flutter、Dio 与 WebSocket 构建，服务端采用 FastAPI 和 SQLite（15 张表，开启外键与 WAL），使注册、病例、历史会话、图像附件、十段式病历草稿、多角色问诊总结、受控 Agent 运行与报告归档能够在本地独立运行和保存。AI、图像、短信及语音均由显式配置的适配器连接。
+清眼是一个面向眼科健康咨询与辅助诊疗的独立前后端工程。移动端基于 Flutter、Dio 与 WebSocket 构建，服务端采用 FastAPI 和 SQLite（16 张表，开启外键与 WAL），使注册、病例、历史会话、图像附件、十段式病历草稿、多角色问诊总结、受控 Agent 运行与报告归档能够在本地独立运行和保存。AI、图像、短信及语音均由显式配置的适配器连接。
 
 ## 分层与调用关系
 
@@ -39,6 +39,7 @@ flowchart LR
 | uploads | id、owner_id、name、modality、width、height、path、mime、created_at | 附件由随机 id 命名，数据库记录元数据与所有者 |
 | cases | id、owner_id、data、created_at | data JSON 保存患者资料、关联图像 id 和分析结果 |
 | drafts | id、owner_id、data、version、created_at、updated_at | 不完整表单、图像 id、补充问诊、进度；version 原子比较防止覆盖新修改 |
+| draft_history | draft_id、version、created_at、data | 草稿每次成功保存的不可变快照；删除草稿时级联清理 |
 | reports | id、owner_id、case_id、data、created_at | 从病例生成不可变报告快照，含 Markdown 与演示/真实标记 |
 | risk | id、owner_id、data、created_at | 关联报告与风险服务返回值的历史快照 |
 | treatments | id、owner_id、data、created_at | 查询问题、回答、模式与时间 |
@@ -47,7 +48,7 @@ flowchart LR
 | agent_events | run_id、seq、data | 每个任务按seq保存开始、完成、失败、补充、取消和确认事件；删除任务时级联 |
 | consultations | id、owner_id、data、created_at、updated_at | 多角色（医生/患者/家属）问诊转写分段、异议标记、医学关键词、总结与转病历草稿 |
 
-现有数据库共15张表，旧库通过 `CREATE TABLE IF NOT EXISTS` 增加表结构，不覆盖原病例或报告。
+现有数据库共16张表，旧库通过 `CREATE TABLE IF NOT EXISTS` 增加表结构，不覆盖原病例或报告；已有草稿会迁移当前版本作为首个快照。
 
 ```mermaid
 erDiagram
@@ -57,6 +58,7 @@ erDiagram
     users ||--o{ uploads : owns
     users ||--o{ cases : owns
     users ||--o{ drafts : owns
+    drafts ||--o{ draft_history : snapshots
     cases ||--o{ reports : produces
     users ||--o{ reports : owns
     users ||--o{ risk : owns
@@ -72,11 +74,13 @@ SQLite 开启外键和 WAL。病例及报告的多字段内容存为 JSON，降�
 
 注册时对密码执行带随机盐的 PBKDF2-HMAC-SHA256。登录生成随机令牌，数据库仅保存令牌摘要，客户端在后续 HTTP 请求携带 Bearer。WebSocket 在握手后及每次消息处理时验证令牌。医生与患者身份影响界面入口，均只能读取自己的病例与报告。
 
-图像上传先检查 MIME、大小、像素限制并实际解码，随后重新编码为 JPEG 并去除 EXIF。病例创建时确认关联图像归当前用户所有。图像分析完成后写回病例；若病例已关联图片但尚未分析，报告接口拒绝提前生成。报告保存患者资料、图像摘要、补充信息和关注疾病的快照，导出不依赖公司文件服务。
+图像上传先检查 MIME、大小、像素限制并实际解码，随后重新编码为 JPEG 并去除 EXIF。病例创建时确认关联图像归当前用户所有。图像分析完成后写回病例；若病例已关联图片但尚未分析，报告接口拒绝提前生成。报告保存患者资料、图像摘要、补充信息和关注疾病的快照，并提供 Markdown、打印优化 HTML 和中文 PDF 导出。
 
 草稿允许姓名、年龄等尚未完整填写，但图像与病例关联必须归当前账户。保存用 `id + owner_id + version` 原子更新，旧版本返回 409；前端保留输入并可另存新草稿。恢复前先读取完整详情和所有图片，任一失败则保留原表单。患者资料或图像改变后清除旧分析关联；服务端也复核关联病例是否匹配，未分析草稿不能恢复到分析以后的步骤。
 
-`server/records.py` 根据字段是否存在、年龄是否合规及分析来源生成资料检查；未知性别、缺项和演示分析均明确标识。报告以 `schema_version=2` 固化补充问诊、关注方向和检查结果，后续编辑草稿不会改写既有报告。来源为表单、上传、图像服务和文字摘要模式，未实现逐条陈述到问诊会话 ID 的证据链。
+`server/records.py` 根据字段是否存在、年龄是否合规及分析来源生成资料检查；未知性别、缺项和演示分析均明确标识。`server/emr_qc.py` 执行 32 条确定性病历矛盾与缺项检查，返回字段路径、Blocker/Warning/Info 严重度和人工修订建议。草稿更新与版本快照在同一 SQLite 事务中保存。报告以 `schema_version=2` 固化补充问诊、关注方向和检查结果，后续编辑草稿不会改写既有报告。来源为表单、上传、图像服务和文字摘要模式，未实现逐条陈述到问诊会话 ID 的证据链。
+
+`server/ophthalmology/` 保存 139 项双语 HPO 映射、36 张合成教育知识卡，并从明确标注的检查文本提取视力/眼压用于纵向时间线。缺项不插值，数值不用于疾病推断。`server/benchmarks/` 的 200 例合成病历用于离线规则回归，结果不代表临床准确率。
 
 问诊每轮按会话串行处理，携带历史消息调用配置的 AI 服务。SSE 内容转换为 WebSocket delta 事件，完整结束后才保存用户消息和助手回复。服务报错或流中断时不会保存伪造的完成回复。演示模式以固定追问模板验证交互和存储，结果直接标识其性质。
 
@@ -91,6 +95,10 @@ SQLite 开启外键和 WAL。病例及报告的多字段内容存为 JSON，降�
 此外，智能问诊（`/api/ws/chat`）支持 `thinking_enabled` 开关与 `<thinking>` 推理链流式解析折叠展示、`follow_up_suggestions`（1–3 条动态追问 chips）；多角色问诊语音总结（`/api/consultations/summarize`）支持医生、患者、家属第三角色补充与异议识别、医学关键词高亮及一键转入十段式病历草稿或受控 Agent 任务。
 
 默认规则策略明确标为 `planner_mode=demo`。模型配置有效时，策略为model，每次用 `tools` 要求模型返回一个function调用，服务端校验工具名、依赖和参数后执行。模型生成草稿采用独立JSON请求，六个字段及长度均受限制。模式区分demo、live、mixed；真实文字整理并用演示图像时标为mixed，不能把演示分类当作真实依据。
+
+## 容器交付与演示重置
+
+Docker 多阶段构建先生成 Flutter Web，再由同一个 FastAPI 进程托管静态资源与 `/api`。容器只暴露一个 HTTP 端口，SQLite 和上传目录挂载到命名卷。Web 客户端默认请求当前站点 origin，因此单容器部署无需将 API 地址编译进前端。`DEMO_RESET_INTERVAL_SECONDS` 默认关闭；在 demo 模式开启后，后台任务仅清理固定演示账户的数据并重新生成合成样例，不触碰其他账户。
 
 检查缺项后状态为waiting_input，补充接口替换快照并重新检查；与新资料不匹配的旧病例关联和分析失效。草稿质控完成后为waiting_review，用户可编辑六段文本。confirm核对版本及草稿哈希，在一个SQLite事务中保存病例、schema_version=3报告、完成状态及事件。报告保留用户确认的内容和来源，不在确认后再次调用模型。重复相同确认不生成第二份报告。
 

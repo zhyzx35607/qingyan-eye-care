@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS model_configs (
 CREATE TABLE IF NOT EXISTS drafts (
  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), data TEXT NOT NULL,
  version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS draft_history (
+ draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+ created_at TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(draft_id,version));
 CREATE TABLE IF NOT EXISTS agent_runs (
  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), status TEXT NOT NULL,
  version INTEGER NOT NULL DEFAULT 1, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -51,6 +54,7 @@ CREATE TABLE IF NOT EXISTS consultations (
 CREATE INDEX IF NOT EXISTS idx_consultations_owner ON consultations(owner_id,updated_at);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_owner ON agent_runs(owner_id,updated_at);
 CREATE INDEX IF NOT EXISTS idx_drafts_owner ON drafts(owner_id,updated_at);
+CREATE INDEX IF NOT EXISTS idx_draft_history_created ON draft_history(draft_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_conversations_owner ON conversations(owner_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_reports_owner ON reports(owner_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);

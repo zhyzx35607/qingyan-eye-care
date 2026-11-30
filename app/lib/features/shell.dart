@@ -10,6 +10,7 @@ import 'voice_summary_page.dart';
 import 'model_settings_page.dart';
 import 'records_page.dart';
 import 'agent_page.dart';
+import '../widgets/ophthalmic_trend.dart';
 
 class AppShell extends StatefulWidget {
   final Api api;
@@ -377,6 +378,8 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   List<dynamic> _reports = [];
+  List<Map<String, dynamic>> _timelinePatients = [];
+  String _timelineNotice = '';
   int _conversations = 0, _cases = 0;
   bool _loading = true;
   String? _error;
@@ -419,12 +422,23 @@ class _HomePageState extends State<HomePage> {
         widget.api.get('/reports'),
         widget.api.get('/conversations'),
         widget.api.get('/cases'),
+        widget.api.get('/timeline'),
       ]);
       if (mounted) {
+        final timelineData = results[3] is Map
+            ? Map<String, dynamic>.from(results[3] as Map)
+            : <String, dynamic>{};
         setState(() {
           _reports = results[0];
           _conversations = (results[1] as List).length;
           _cases = (results[2] as List).length;
+          _timelinePatients = timelineData['patients'] is List
+              ? (timelineData['patients'] as List)
+                    .whereType<Map>()
+                    .map((item) => Map<String, dynamic>.from(item))
+                    .toList()
+              : [];
+          _timelineNotice = '${timelineData['notice'] ?? ''}';
         });
       }
     } catch (e) {
@@ -603,6 +617,21 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
           ),
+          if (_timelinePatients.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            OphthalmicTrendCard(
+              key: const ValueKey('home-trend-card'),
+              patientName:
+                  '${_timelinePatients.first['patient_name'] ?? '最近病例'}',
+              visits: _timelinePatients.first['visits'] is List
+                  ? (_timelinePatients.first['visits'] as List)
+                        .whereType<Map>()
+                        .map((item) => Map<String, dynamic>.from(item))
+                        .toList()
+                  : const [],
+              notice: _timelineNotice,
+            ),
+          ],
           const SizedBox(height: 30),
           Row(
             children: [
